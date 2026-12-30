@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.24.0";
+var VERSION = "1.24.1";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");

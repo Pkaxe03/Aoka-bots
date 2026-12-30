@@ -1,5 +1,5 @@
 {
-  "version": "1.24.0",
-  "sha256": "23fc83ef2286442d883a87a47c9a01722d8ae3f38d7323242ffc67bab75b2fe8",
-  "notes": "Nouveau : la commande `/maj`."
+  "version": "1.24.1",
+  "sha256": "41d82bb3e1cfe87781518a69cde4361ce6072d8a5e21c72ccc8ca0c8537a6c67",
+  "notes": "Version d'essai : seul le numéro change."
 }
