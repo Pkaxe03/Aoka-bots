@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
-  "sha256": "1329c5ffdb275f7aae1296db7ec4b9a4d0f1b2417e53c536bb16fa8f6c726e2f",
-  "notes": "Nouveau : la commande `/maj`."
+  "version": "1.1.0",
+  "sha256": "16de79d91c646dc727580def6cf38db299900b37ce73eafa0249c7b6fe7567ca",
+  "notes": "Les commandes Valorant commencent par `/valorant` : `/valorant rank`, `/valorant stats`, `/valorant 5v5`…"
 }
