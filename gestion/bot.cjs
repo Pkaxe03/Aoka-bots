@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.25.0";
+var VERSION = "1.26.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -85724,7 +85724,9 @@ async function rendreAnimes(membre) {
 __name(rendreAnimes, "rendreAnimes");
 var recherchesAnime = /* @__PURE__ */ new Map();
 var LIMITE_SUIVIS = 25;
-var suivisDe = /* @__PURE__ */ __name((guildId, id) => Object.entries(anim(guildId).sorties.suivis).filter(([, a]) => a.membres.includes(id)), "suivisDe");
+var parTitre = /* @__PURE__ */ __name((x, y) => x.localeCompare(y, "fr", { sensitivity: "base", numeric: true }), "parTitre");
+var listeAnimes = /* @__PURE__ */ __name((guildId) => Object.entries(anim(guildId).sorties.suivis).sort(([, x], [, y]) => parTitre(x.titre, y.titre)), "listeAnimes");
+var suivisDe = /* @__PURE__ */ __name((guildId, id) => listeAnimes(guildId).filter(([, a]) => a.membres.includes(id)), "suivisDe");
 function suivre(guild, id, userId) {
   const a = anim(guild.id).sorties.suivis[id];
   if (a.membres.includes(userId)) return false;
@@ -85737,7 +85739,10 @@ async function arreterSuivi(guild, id, userId) {
   const { suivis } = anim(guild.id).sorties;
   const a = suivis[id];
   a.membres = a.membres.filter((x) => x !== userId);
-  if (!a.membres.length) delete suivis[id];
+  if (!a.membres.length) {
+    delete suivis[id];
+    panneauAnimeBientot(guild);
+  }
   sauver();
   await rolesAnimeEnCours.get(`${guild.id}:${id}`);
   if (a.membres.length) await mettreRole(guild, a, userId, false);
@@ -85777,6 +85782,42 @@ async function gererAnime(i, action, id) {
     for (const k of i.values) if (suivis[k]) await arreterSuivi(guild, k, user.id);
     return i.editReply(vueSuivis(guild.id, user.id));
   }
+  // Le menu de la liste, dans choisis-tes-animes.
+  if (action === "rejoindre") {
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const [ajoutes, deja, partis] = [[], [], []];
+    let limite = "";
+    for (const k of i.values) {
+      if (!suivis[k]) {
+        partis.push(k);
+        continue;
+      }
+      try {
+        if (!suivre(guild, k, user.id)) {
+          deja.push(k);
+          continue;
+        }
+      } catch (e) {
+        if (!(e instanceof Refus)) throw e;
+        limite = e.message;
+        break;
+      }
+      sauver();
+      ajoutes.push(k);
+      await assurerRole(guild, k);
+      if (suivis[k]) await mettreRole(guild, suivis[k], user.id, true);
+    }
+    if (ajoutes.length === 1 && !deja.length && !partis.length && !limite && suivis[ajoutes[0]]) return i.editReply(reponseSuivi(guild, i.member, ajoutes[0]));
+    const noms = /* @__PURE__ */ __name((l) => l.filter((k) => suivis[k]).map((k) => `**${escapeMarkdown(suivis[k].titre)}**`).join(", "), "noms");
+    const lignes = [
+      ajoutes.length && `🔔 Tu suis maintenant ${noms(ajoutes)}.`,
+      deja.length && `Tu suivais déjà ${noms(deja)}. Pour arrêter : \`/anime liste\`.`,
+      partis.length && "Un anime choisi vient de quitter la liste : il est fini, ou plus personne ne le suit.",
+      limite && `⚠️ ${limite}`
+    ].filter(Boolean);
+    const exemple = [...ajoutes, ...deja].find((k) => suivis[k]);
+    return i.editReply({ embeds: [embed(ajoutes.length ? COULEUR.succes : COULEUR.neutre, null, couper(lignes.join("\n\n"), 4e3))], components: exemple ? reponseSuivi(guild, i.member, exemple).components : [] });
+  }
   if (action === "choisir") {
     const choisis = i.values.map((v) => recherchesAnime.get(v)).filter(Boolean);
     if (!choisis.length) throw new Refus("Cette recherche a expiré. Refais `/anime suivre`.");
@@ -85790,6 +85831,7 @@ async function gererAnime(i, action, id) {
         if (nouveau && !suivis[m.id].membres.length) delete suivis[m.id];
       }
       sauver();
+      if (nouveau) panneauAnimeBientot(guild);
       await assurerRole(guild, m.id);
       await mettreRole(guild, suivis[m.id], user.id, true);
     }
@@ -85824,15 +85866,71 @@ async function vueRecherche(guild, titre) {
   if (!anim(guild.id).sorties.actif || !salonRdv(guild, "sorties")) throw new Refus("Les alertes d'épisodes ne sont pas activées sur ce serveur.");
   const l = await chercherAnimes(titre);
   if (l.fini && !l.length) return vueFini(l.fini);
+  if (!titre) l.sort((x, y) => parTitre(titreAnime(x), titreAnime(y)));
   if (!l.length) throw new Refus("Je ne trouve aucun anime en cours ou à venir avec ce nom. Vérifie l'orthographe, ou essaie le titre anglais ou japonais.");
   if (recherchesAnime.size > 500) recherchesAnime.clear();
   for (const m of l) recherchesAnime.set(String(m.id), m);
   return {
-    embeds: [embed(COULEUR.aoka, "📺 Quel anime veux-tu suivre ?", titre ? "Choisis dans le menu, tu peux en prendre plusieurs. Seuls les animes en cours ou à venir sont proposés." : "Voici les plus populaires du moment, tu peux en prendre plusieurs.\nPour un titre précis : `/anime suivre`."), ...l.fini ? vueFini(l.fini, true).embeds : []],
+    embeds: [embed(COULEUR.aoka, "📺 Quel anime veux-tu suivre ?", titre ? "Choisis dans le menu, tu peux en prendre plusieurs. Seuls les animes en cours ou à venir sont proposés." : "Voici les plus populaires du moment, de A à Z. Tu peux en prendre plusieurs.\nPour un titre précis : `/anime suivre`."), ...l.fini ? vueFini(l.fini, true).embeds : []],
     components: [rangee(new StringSelectMenuBuilder().setCustomId("anime:choisir").setPlaceholder("Choisis tes animes").setMinValues(1).setMaxValues(l.length).addOptions(l.map((m) => ({ value: String(m.id), label: titreAnime(m), description: couper(m.nextAiringEpisode ? `Prochain : épisode ${m.nextAiringEpisode.episode}` : m.status === "NOT_YET_RELEASED" ? "Pas encore commencé" : "En cours", 100) }))))]
   };
 }
 __name(vueRecherche, "vueRecherche");
+// ─── Le message de choisis-tes-animes, avec la liste de A à Z ───
+var panneauxAnime = /* @__PURE__ */ new Map();
+var minuteursPanneau = /* @__PURE__ */ new Map();
+var DELAI_PANNEAU_ANIME = 5e3;
+function vuePanneauAnime(guild, salon) {
+  const sorties = salonRdv(guild, "sorties");
+  const l = listeAnimes(guild.id);
+  const tete = "Chaque anime a son rôle, **pingé à chaque nouvel épisode**." + (sorties && sorties.id !== salon.id ? ` Les épisodes sont annoncés dans <#${sorties.id}>.` : "") + `
+
+**Il est dans la liste ?** ${l.length ? "Choisis-le dans le menu, tu peux en prendre plusieurs." : "Elle est vide pour l'instant."}
+**Il n'y est pas ?** Fais \`/anime suivre\` avec son titre. Son rôle se crée tout seul et il s'ajoute à la liste.
+**Il est fini ?** Il quitte la liste et son rôle est supprimé.
+**Tu veux arrêter ?** \`/anime liste\``;
+  // Discord limite à 25 choix par menu et 5 lignes par message : 4 menus et un bouton.
+  const menus = [];
+  for (let k = 0; k < l.length && menus.length < 4; k += 25) menus.push(l.slice(k, k + 25));
+  const lettre = /* @__PURE__ */ __name((x) => [...x[1].titre][0].toUpperCase(), "lettre");
+  let texte = "";
+  let montres = 0;
+  for (const [, a] of l) {
+    const ligne = `• **${escapeMarkdown(a.titre)}**${a.prochain ? ` · épisode ${a.prochain.ep} ${ts(a.prochain.at, "R")}` : " · date inconnue"}\n`;
+    if (tete.length + texte.length + ligne.length > 3900) break;
+    texte += ligne;
+    montres++;
+  }
+  if (l.length > montres) texte += l.length <= 100 ? `… et ${l.length - montres} de plus dans les menus.` : `… et ${l.length - montres} de plus. Si tu ne trouves pas le tien dans les menus : \`/anime suivre\`.`;
+  return {
+    embeds: [embed(COULEUR.aoka, "🎯 Choisis tes animes", tete + (l.length ? `\n\n📋 **La liste, par ordre alphabétique (${l.length})**\n${texte.trimEnd()}` : ""))],
+    components: [
+      ...menus.map((m, k) => rangee(new StringSelectMenuBuilder().setCustomId(`anime:rejoindre:${k}`).setPlaceholder(menus.length > 1 ? `La liste, de ${lettre(m[0])} à ${lettre(m.at(-1))}` : "La liste, de A à Z").setMinValues(1).setMaxValues(m.length).addOptions(m.map(([value, a]) => ({ value, label: a.titre, description: a.prochain ? `Prochain : épisode ${a.prochain.ep}` : "Date inconnue" }))))),
+      rangee(bouton("anime:populaires", "Animes populaires du moment", ButtonStyle.Primary, "📺"))
+    ]
+  };
+}
+__name(vuePanneauAnime, "vuePanneauAnime");
+// Modifie le message sur place, seulement s'il a changé. S'il a été supprimé, on ne le renvoie pas.
+async function actualiserPanneauAnime(guild) {
+  const c = base(guild.id).anim?.sorties;
+  const salon = guild.channels.cache.get(c?.panneauSalon);
+  if (!c?.actif || !c.panneau || !salon) return;
+  const vue = vuePanneauAnime(guild, salon);
+  const texte = JSON.stringify(vue);
+  if (panneauxAnime.get(guild.id) === texte) return;
+  if (await editerMessage(salon, c.panneau, vue)) panneauxAnime.set(guild.id, texte);
+}
+__name(actualiserPanneauAnime, "actualiserPanneauAnime");
+// Plusieurs changements d'affilée ne font qu'une seule modification.
+function panneauAnimeBientot(guild) {
+  if (minuteursPanneau.has(guild.id)) return;
+  minuteursPanneau.set(guild.id, setTimeout(() => {
+    minuteursPanneau.delete(guild.id);
+    actualiserPanneauAnime(guild).catch((e) => console.error("Liste des animes :", e.message));
+  }, DELAI_PANNEAU_ANIME));
+}
+__name(panneauAnimeBientot, "panneauAnimeBientot");
 async function publierPanneauAnime(guild) {
   const c = anim(guild.id).sorties;
   const sorties = salonRdv(guild, "sorties");
@@ -85846,12 +85944,10 @@ async function publierPanneauAnime(guild) {
     });
     c.panneau = null;
   }
-  const vue = {
-    embeds: [embed(COULEUR.aoka, "🎯 Choisis tes animes", "Choisis tes animes : tu reçois un rôle pour chacun, et il est **pingé à chaque nouvel épisode**. Un fil s'ouvre à chaque fois pour en parler." + (sorties && sorties.id !== salon.id ? `\n\n📺 Les épisodes sont annoncés dans <#${sorties.id}>.` : "") + "\n\nPour chercher un titre : `/anime suivre`\nPour en retirer : `/anime liste`")],
-    components: [rangee(bouton("anime:populaires", "Choisir mes animes", ButtonStyle.Primary, "📺"))]
-  };
+  const vue = vuePanneauAnime(guild, salon);
   if (!await editerMessage(salon, c.panneau, vue)) c.panneau = (await salon.send(vue)).id;
   c.panneauSalon = salon.id;
+  panneauxAnime.set(guild.id, JSON.stringify(vue));
   sauver();
 }
 __name(publierPanneauAnime, "publierPanneauAnime");
@@ -85890,15 +85986,17 @@ async function annoncerEpisode(guild, id, a, ep, dernier) {
   const role = !dernier && guild.members.me.permissions.has(P.MentionEveryone) ? roleAnime(guild, a) : null;
   const paquets = [];
   if (!role) for (let k = 0; k < presents.length; k += 80) paquets.push(presents.slice(k, k + 80));
+  const cocher = salon.permissionsFor(guild.members.me).has(P.AddReactions);
   const e = embed(COULEUR.aoka, `📺 ${escapeMarkdown(a.titre)}`, `**L'épisode ${ep}${a.total ? ` sur ${a.total}` : ""} est sorti au Japon !**
-L'horaire peut changer un peu selon ta plateforme.${dernier ? "\n\n🏁 C'était le dernier épisode." : ""}
+L'horaire peut changer un peu selon ta plateforme.${dernier ? "\n\n🏁 C'était le dernier épisode. L'anime quitte la liste et son rôle est supprimé." : ""}
 
 ${a.liens.length ? `**Où regarder :** ${a.liens.map(([n, u]) => `[${n}](${u})`).join(" · ")}
-` : ""}💬 On en parle dans le fil, sans spoiler ailleurs.`).setFooter({ text: "Dates : AniList" });
+` : ""}💬 On en parle dans le fil, sans spoiler ailleurs.${cocher ? "\n✅ Coche la réaction quand tu l'as vu." : ""}`).setFooter({ text: "Dates : AniList" });
   if (a.image) e.setThumbnail(a.image);
   if (a.url) e.setURL(a.url);
   const mentions = /* @__PURE__ */ __name((l) => ({ content: l.map((u) => `<@${u}>`).join(" "), allowedMentions: { users: l } }), "mentions");
   const m = await salon.send({ ...role ? { content: `<@&${role.id}>`, allowedMentions: { roles: [role.id] } } : mentions(paquets[0]), embeds: [e], components: dernier ? [] : [rangee(bouton(`anime:suivre:${id}`, "Suivre / ne plus suivre", ButtonStyle.Secondary, "🔔"), bouton("anime:populaires", "Autres animes", ButtonStyle.Secondary, "📺"))] });
+  if (cocher) await m.react("✅").catch((err) => console.error("Réaction « vu » :", err.message));
   for (const l of paquets.slice(1)) await salon.send(mentions(l)).catch((err) => console.error("Alerte d'épisode, mentions :", err.message));
   await m.startThread({ name: couper(`💬 ${a.titre} · épisode ${ep}`, 100), autoArchiveDuration: 4320, reason: "Discussion de l'épisode" }).catch((err) => console.error("Fil de l'épisode :", err.message));
 }
@@ -85947,6 +86045,7 @@ async function verifierSorties(guild) {
     c.maj = Date.now();
     sauver();
   } finally {
+    panneauAnimeBientot(guild);
     sortiesEnCours.delete(guild.id);
   }
 }
@@ -87508,6 +87607,7 @@ async function preparerServeur(guild) {
   }
   await majInfos(guild);
   await separerChoixAnime(guild).catch((e) => console.error("Salon choisis-tes-animes :", e.message));
+  await actualiserPanneauAnime(guild).catch((e) => console.error("Liste des animes :", e.message));
   await majPanneauTickets(guild).catch((e) => console.error("Panneau de tickets :", e.message));
   base(guild.id).jeu.recaler = true;
   console.log(`✅ ${guild.name} : ${definitions.length} commandes enregistrées`);
