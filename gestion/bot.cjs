@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.24.1";
+var VERSION = "1.25.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -82405,6 +82405,7 @@ var SALONS = {
   manga: { c: "manga", e: "🍥", n: "discussion-manga", sujet: "Animes et mangas du moment. Pas de lien pirate, pas de contenu sexuel, et les spoils vont dans leur salon.", aide: "Animes et mangas du moment", memes: ["manga", "mangas", "anime", "animes", "discussionanime", "discussionanimes", "discussionmangas"] },
   recos: { c: "manga", e: "📚", n: "recommandations", sujet: "Quoi lire ou regarder : le titre, le genre, et pourquoi tu le conseilles. Sans spoil !", aide: "Quoi lire ou regarder", memes: ["recommandation", "reco", "recos", "recosmanga", "recosanime"] },
   spoilers: { c: "manga", e: "🙈", n: "spoilers", sujet: "Écris le titre et l'épisode ou le chapitre AVANT de spoiler, puis cache le reste entre || et ||.", aide: "Parler des derniers épisodes sans gâcher", memes: ["spoiler", "spoil", "spoils"] },
+  choixanime: { c: "manga", anim: true, lecture: true, e: "🎯", n: "choisis-tes-animes", sujet: "Choisis les animes que tu suis. Les nouveaux épisodes sont annoncés dans sorties-anime.", aide: "Avec /animations installer", memes: ["choisistesanimes", "choixanime", "choixanimes", "tesanimes"] },
   sorties: { c: "manga", anim: true, lecture: true, fils: true, e: "📺", n: "sorties-anime", sujet: "Les nouveaux épisodes, avec un fil pour en parler. Pour être prévenu : /anime suivre", aide: "Avec /animations installer", memes: ["sortiesanimes", "sortieanime", "alertesanime", "nouveauxepisodes"] },
   clubmanga: { c: "manga", anim: true, e: "📖", n: "club-manga", sujet: "Un manga par mois, choisi ensemble. Pour les spoils : écris le tome, puis cache le texte entre || et ||.", aide: "Avec /animations installer", memes: ["clubmangas", "clublecture", "mangadumois"] },
   mudae: { c: "manga", e: "🌸", n: "mudae", sujet: "Tirages et mariages Mudae, uniquement ici.", aide: "Pour le bot Mudae, à inviter toi-même", memes: ["waifu", "waifus"] },
@@ -82875,7 +82876,7 @@ function accesManga(guild, cle) {
   const possibles = possiblesFils(DROITS_MUDAE);
   return [
     ...accesPrives(guild).map((a) => SALONS[cle]?.fils && a.id === guild.client.user.id ? { ...a, allow: [...a.allow, ...possiblesFils([P.CreatePublicThreads, P.SendMessagesInThreads])] } : a),
-    SALONS[cle]?.fils ? { id: role.id, allow: [P.ViewChannel, P.ReadMessageHistory, ...possiblesFils([P.SendMessagesInThreads])], deny: possiblesFils([P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads]) } : { id: role.id, allow: [P.ViewChannel, P.ReadMessageHistory] },
+    SALONS[cle]?.lecture ? { id: role.id, allow: [P.ViewChannel, P.ReadMessageHistory, ...SALONS[cle].fils ? possiblesFils([P.SendMessagesInThreads]) : []], deny: possiblesFils([P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads]) } : { id: role.id, allow: [P.ViewChannel, P.ReadMessageHistory] },
     ...cle === "mudae" ? [...guild.members.cache.filter(estMudae).keys()].map((id) => ({ id, allow: possibles })) : []
   ];
 }
@@ -82955,7 +82956,7 @@ async function choisirUnivers(i, k) {
   await i.member.roles.add(role, "Choix du membre");
   const { salons } = base(i.guild.id).setup;
   const liaison = salonLiaison(i.guild);
-  const manga = ["manga", "recos", "spoilers", "mudae"].map((c) => salons[c]).filter((id) => i.guild.channels.cache.has(id)).map((id) => `<#${id}>`).join(" ");
+  const manga = ["manga", "choixanime", "recos", "spoilers", "mudae"].map((c) => salons[c]).filter((id) => i.guild.channels.cache.has(id)).map((id) => `<#${id}>`).join(" ");
   const suite = k === "manga" ? manga ? `
 C'est par ici : ${manga}` : "" : liaison ? `
 Choisis maintenant tes jeux dans <#${liaison.id}>.` : "\nChoisis maintenant tes jeux.";
@@ -85834,16 +85835,51 @@ async function vueRecherche(guild, titre) {
 __name(vueRecherche, "vueRecherche");
 async function publierPanneauAnime(guild) {
   const c = anim(guild.id).sorties;
-  const salon = salonRdv(guild, "sorties");
+  const sorties = salonRdv(guild, "sorties");
+  const salon = salonExistant(guild, "choixanime") ?? sorties;
   if (!salon) return;
+  // Le message a changé de salon : on enlève l'ancien, sinon il se perd entre les épisodes.
+  const avant = guild.channels.cache.get(c.panneauSalon) ?? sorties;
+  if (c.panneau && avant && avant.id !== salon.id) {
+    await avant.messages.delete(c.panneau).catch((e) => {
+      if (e.code !== 10008) console.error("Ancien message des animes :", e.message);
+    });
+    c.panneau = null;
+  }
   const vue = {
-    embeds: [embed(COULEUR.aoka, "📺 Les sorties d'épisodes", "Choisis tes animes : tu reçois un rôle pour chacun, et il est **pingé à chaque nouvel épisode**. Un fil s'ouvre à chaque fois pour en parler.\n\nPour chercher un titre : `/anime suivre`\nPour en retirer : `/anime liste`")],
+    embeds: [embed(COULEUR.aoka, "🎯 Choisis tes animes", "Choisis tes animes : tu reçois un rôle pour chacun, et il est **pingé à chaque nouvel épisode**. Un fil s'ouvre à chaque fois pour en parler." + (sorties && sorties.id !== salon.id ? `\n\n📺 Les épisodes sont annoncés dans <#${sorties.id}>.` : "") + "\n\nPour chercher un titre : `/anime suivre`\nPour en retirer : `/anime liste`")],
     components: [rangee(bouton("anime:populaires", "Choisir mes animes", ButtonStyle.Primary, "📺"))]
   };
   if (!await editerMessage(salon, c.panneau, vue)) c.panneau = (await salon.send(vue)).id;
+  c.panneauSalon = salon.id;
   sauver();
 }
 __name(publierPanneauAnime, "publierPanneauAnime");
+async function placerChoixAnime(guild) {
+  const [choix, sorties] = ["choixanime", "sorties"].map((k) => salonExistant(guild, k));
+  if (choix && sorties && choix.parentId === sorties.parentId && choix.rawPosition > sorties.rawPosition) await choix.setPosition(sorties.position).catch((e) => console.error("Place du salon des animes :", e.message));
+}
+__name(placerChoixAnime, "placerChoixAnime");
+// Une seule fois, pour les serveurs où les animations étaient installées avant ce salon.
+async function separerChoixAnime(guild) {
+  const cfg = base(guild.id);
+  const c = cfg.anim?.sorties;
+  if (!cfg.anim?.installe || !c?.actif || c.separe || setupsEnCours.has(guild.id) || !salonRdv(guild, "sorties")) return;
+  setupsEnCours.add(guild.id);
+  try {
+    if (!salonExistant(guild, "choixanime")) {
+      const { soucis } = await creerServeur(guild, { style: cfg.setup.style, choix: /* @__PURE__ */ new Set(["choixanime"]), roles: /* @__PURE__ */ new Set() });
+      if (!salonExistant(guild, "choixanime")) return console.error("Salon choisis-tes-animes :", soucis.join(" "));
+    }
+    await placerChoixAnime(guild);
+    await publierPanneauAnime(guild);
+    c.separe = true;
+    sauver();
+  } finally {
+    setupsEnCours.delete(guild.id);
+  }
+}
+__name(separerChoixAnime, "separerChoixAnime");
 __name(gererAnime, "gererAnime");
 async function annoncerEpisode(guild, id, a, ep, dernier) {
   const salon = salonRdv(guild, "sorties");
@@ -86029,6 +86065,8 @@ async function installerAnimations(i) {
     const a = anim(guild.id);
     if (premiere) for (const k of Object.keys(RDV)) a[k].actif = true;
     a.installe = true;
+    if (r.crees.some((c) => c.id === cfg.setup.salons.choixanime)) await placerChoixAnime(guild);
+    a.sorties.separe = true;
     if (a.sorties.actif) await publierPanneauAnime(guild).catch((e) => r.soucis.push(`Message de sorties-anime : ${erreurLisible(e)}`));
     const n = await distribuerPionniers(guild);
     essaisAnimation.clear();
@@ -87469,6 +87507,7 @@ async function preparerServeur(guild) {
     sauver();
   }
   await majInfos(guild);
+  await separerChoixAnime(guild).catch((e) => console.error("Salon choisis-tes-animes :", e.message));
   await majPanneauTickets(guild).catch((e) => console.error("Panneau de tickets :", e.message));
   base(guild.id).jeu.recaler = true;
   console.log(`✅ ${guild.name} : ${definitions.length} commandes enregistrées`);
