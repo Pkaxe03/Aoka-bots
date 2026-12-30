@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.26.0";
+var VERSION = "1.27.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -81640,6 +81640,7 @@ function base(guildId) {
   s.staffAcces ??= Boolean(s.grades.modo && s.grades.modo !== s.roleStaff);
   s.logs ??= {};
   s.partenaires ??= {};
+  s.pub ??= { texte: null, lien: null, cree: false };
   s.compteurs ??= null;
   s.jeu ??= { n: 0, dernier: null, record: 0 };
   s.infos ??= {};
@@ -82415,6 +82416,7 @@ var SALONS = {
   legendegive: { c: "legende", club: "legende", lecture: true, e: "🏆", n: "giveaways-légende", sujet: "Les plus beaux giveaways du serveur.", aide: "Réservé à partir du 8e grade", memes: ["giveawaylegende", "giveawayslegendes"] },
   partenaires: { c: "partenaires", e: "🤝", n: "partenaires", lecture: true, sujet: "Les serveurs amis d'Aoka.", aide: "Les pubs des serveurs partenaires", memes: ["partenaire", "partenariat", "partenariats", "pub", "pubs", "partners"] },
   devenirpart: { c: "partenaires", lecture: true, e: "📋", n: "devenir-partenaire", sujet: "Nos conditions, et le bouton pour faire une demande.", aide: "Conditions et bouton de demande", memes: ["conditionspartenariat", "conditionspartenariats", "conditionpartenariat", "conditions"] },
+  notrepub: { c: "partenaires", lecture: true, e: "📣", n: "notre-pub", sujet: "La pub du serveur, prête à copier et à partager.", aide: "Ta pub, prête à copier", memes: ["notrepubs", "mapub", "pubduserveur", "pubaoka"] },
   detente: { c: "vocal", e: "🛋️", n: "Détente", voc: true, aide: "Voc ouverte à tous", memes: ["chill", "salondetente", "lounge", "general", "vocalgeneral", "vocgenerale"] },
   musique: { c: "vocal", e: "🎧", n: "Musique", voc: true, aide: "Pour ton bot musique", memes: ["music"] },
   afk: { c: "vocal", e: "💤", n: "AFK", voc: true, afk: true, aide: "Les absents y sont déplacés", memes: ["absent", "inactif"] },
@@ -83203,6 +83205,8 @@ ${rates} échec${s_(rates)}.` : ""}`)] }).catch(() => {
   try {
     await i.update({ embeds: [embed(COULEUR.info, "🏗️ Création en cours…", "Ça prend quelques secondes.")], components: [] });
     const { crees, roles, profils, soucis } = await creerServeur(i.guild, etat);
+    await installerPub(i.guild).catch((e) => soucis.push(`Pub du serveur : ${erreurLisible(e)}`));
+    if (salonExistant(i.guild, "notrepub") && !lienPub(i.guild)) soucis.push("**notre-pub** est vide : donne à mon rôle « Créer une invitation », puis redémarre-moi.");
     await majInfos(i.guild);
     const suite = ["`/reglages reglement` pour adapter le règlement", "`/reglages message-bienvenue` pour changer l'accueil"];
     const { niveaux: nx, setup: st } = base(i.guild.id);
@@ -83881,7 +83885,116 @@ Les messages et le vocal s'additionnent. Tu portes seulement ton grade le plus h
     }
   }
 };
+// ─── La pub du serveur, prête à copier ───
+var BANNIERE_PUB = "https://raw.githubusercontent.com/Pkaxe03/Aoka-bots/main/gestion/banniere.png";
+var JEUX_PUB = ["Valorant", "Apex", "Fortnite", "LoL", "Rocket League", "CS2"];
+function textePub(guild, lien) {
+  const cfg = base(guild.id);
+  const a = cfg.anim;
+  // Les jeux que le Tracker a vraiment installés, reconnus à leur rôle « Joueur … ».
+  const actifs = JEUX_PUB.filter((j) => guild.roles.cache.some((r) => r.name === `Joueur ${j}`));
+  const jeux = actifs.length ? actifs : JEUX_PUB;
+  const anime = a?.installe ? [
+    a.sorties.actif && "Un ping à la sortie des épisodes que tu suis",
+    a.soiree.actif && "Une soirée anime par semaine, choisie par vote",
+    a.club.actif && "Un manga du mois à lire ensemble"
+  ].filter(Boolean) : [];
+  if (!anime.length) anime.push("Des salons pour parler animes et mangas, sans te faire spoiler");
+  const semaine = [a?.installe && a.question.actif && "Question du jour", a?.installe && a.quiz.actif && "quiz anime et gaming", "giveaways", cfg.niveaux.actif && "grades à débloquer"].filter(Boolean).join(", ");
+  const pionnier = a?.installe && guild.roles.cache.has(cfg.setup.roles.pionnier) && a.pionnier.ids.length < a.pionnier.max;
+  const defaut = `# ✦ ${guild.name.trim().toUpperCase()} ✦
+**Gaming et manga · Communauté française · 18+**
+
+Tu cherches des mates pour ce soir, ou des gens avec qui parler du dernier épisode ? Viens te poser avec nous.
+
+🎮 **Côté jeux**
+> ${jeux.join(", ")}
+> Ton rang affiché, tes stats, et \`/lfg\` pour trouver une équipe
+
+🍥 **Côté manga**
+${anime.map((x) => `> ${x}`).join("\n")}
+
+🎉 **Pour tout le monde**
+> ${semaine[0].toUpperCase()}${semaine.slice(1)}
+${pionnier ? `
+🌟 On vient d'ouvrir : les **${a.pionnier.max} premiers membres** ont un rôle Pionnier.
+` : ""}
+🔞 Réservé aux 18 ans et plus
+👉 {lien}`;
+  const texte = cfg.pub.texte ?? defaut;
+  return texte.includes("{lien}") ? texte.replaceAll("{lien}", lien) : `${texte}\n👉 ${lien}`;
+}
+__name(textePub, "textePub");
+var lienPub = /* @__PURE__ */ __name((guild) => base(guild.id).pub.lien ? lienDe(base(guild.id).pub.lien) : null, "lienPub");
+// Un lien permanent, créé une seule fois et remplacé s'il ne marche plus.
+async function assurerLienPub(guild) {
+  const cfg = base(guild.id);
+  if (cfg.pub.lien) {
+    const inv = await lireInvitation(lienDe(cfg.pub.lien)).catch(() => true);
+    if (inv === true || inv?.guild?.id === guild.id) return true;
+  }
+  const moi = guild.members.me;
+  const accueil = [cfg.setup.salons.reglement, cfg.setup.salons.bienvenue, cfg.setup.salons.general, guild.rulesChannelId].map((id) => guild.channels.cache.get(id)).find((c) => c?.permissionsFor(moi).has([P.ViewChannel, P.CreateInstantInvite]));
+  const inv = accueil ? await guild.invites.create(accueil, { maxAge: 0, maxUses: 0, unique: true, reason: "Lien de la pub du serveur" }).catch((e) => {
+    console.error("Lien de la pub :", e.message);
+    return null;
+  }) : null;
+  cfg.pub.lien = inv?.code ?? null;
+  sauver();
+  if (!inv) console.error("   ⚠️ Pub du serveur : donne à mon rôle « Créer une invitation », puis redémarre");
+  return Boolean(inv);
+}
+__name(assurerLienPub, "assurerLienPub");
+// Une seule fois, pour les serveurs installés avant ce salon. S'il est supprimé ensuite, on ne le recrée pas.
+async function installerPub(guild) {
+  const cfg = base(guild.id);
+  if (!salonExistant(guild, "notrepub")) {
+    if (cfg.pub.cree || !guild.channels.cache.has(cfg.setup.salons.partenaires) || setupsEnCours.has(guild.id)) return;
+    // Sans lien, la pub ne sert à rien : pas de salon vide.
+    if (!await assurerLienPub(guild)) return;
+    setupsEnCours.add(guild.id);
+    try {
+      const { soucis } = await creerServeur(guild, { style: cfg.setup.style, choix: /* @__PURE__ */ new Set(["notrepub"]), roles: /* @__PURE__ */ new Set() });
+      if (!salonExistant(guild, "notrepub")) return console.error("Salon notre-pub :", soucis.join(" "));
+    } finally {
+      setupsEnCours.delete(guild.id);
+    }
+  }
+  if (!cfg.pub.cree) {
+    cfg.pub.cree = true;
+    sauver();
+  }
+  await assurerLienPub(guild);
+}
+__name(installerPub, "installerPub");
+function modalNotrePub(guild) {
+  const champ = new TextInputBuilder().setCustomId("texte").setStyle(TextInputStyle.Paragraph).setMaxLength(1800).setRequired(false).setPlaceholder("Vide : le bot remet son texte");
+  return new ModalBuilder().setCustomId("partenariat:notre").setTitle("La pub du serveur").addLabelComponents(
+    new LabelBuilder().setLabel("Texte de la pub").setDescription("{lien} est remplacé par l'invitation du serveur.").setTextInputComponent(champ.setValue(couper(textePub(guild, "{lien}"), 1800)))
+  );
+}
+__name(modalNotrePub, "modalNotrePub");
+async function changerNotrePub(i) {
+  if (!estAdmin(i.member)) throw new Refus("Réservé aux admins.");
+  const cfg = base(i.guild.id);
+  cfg.pub.texte = i.fields.getTextInputValue("texte").trim() || null;
+  sauver();
+  if (!await assurerLienPub(i.guild)) throw new Refus("Le texte est enregistré, mais je n'ai pas pu créer le lien. Donne à mon rôle « Créer une invitation », puis relance la commande.");
+  await majInfos(i.guild);
+  const salon = salonExistant(i.guild, "notrepub");
+  return i.editReply({ embeds: [embed(COULEUR.succes, null, salon ? `✅ La pub est à jour dans <#${salon.id}>.` : "✅ La pub est enregistrée. Pour son salon : coche **notre-pub** dans `/setup-serveur`.")] });
+}
+__name(changerNotrePub, "changerNotrePub");
 var INFOS_STAFF = {
+  notrepub: {
+    n: "notre-pub",
+    pret: /* @__PURE__ */ __name((guild) => Boolean(lienPub(guild)), "pret"),
+    composants: /* @__PURE__ */ __name(() => [rangee(bouton("pub:copier", "Copier la pub", ButtonStyle.Primary, "📋"), new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(BANNIERE_PUB).setLabel("La bannière"))], "composants"),
+    embeds: /* @__PURE__ */ __name((guild) => [
+      embed(COULEUR.aoka, `📣 Fais connaître ${escapeMarkdown(guild.name)}`, "Tu veux inviter un pote ou nous partager sur un autre serveur ? La pub est juste en dessous.\n\n**1.** Appuie sur **Copier la pub**.\n**2.** Reste appuyé sur le message du bot, puis **Copier le texte**.\n**3.** Colle-la là où la pub est autorisée, avec la bannière si tu peux.\n\n⚠️ Jamais en message privé à des inconnus : c'est du spam, et Discord peut sanctionner ton compte."),
+      embed(COULEUR.aoka, null, textePub(guild, lienPub(guild))).setImage(BANNIERE_PUB)
+    ], "embeds")
+  },
   devenirpart: {
     n: "devenir-partenaire",
     pret: /* @__PURE__ */ __name(() => true, "pret"),
@@ -84075,15 +84188,16 @@ async function gererPartenariat(i, action) {
 Par <@${p.par}>${p.contact ? ` · contact <@${p.contact}>` : ""}
 [Voir la pub](${m.url})`));
   return i.editReply({
-    content: "",
+    content: fiche.invitation ? couper(textePub(guild, lienDe(fiche.invitation)), 2e3) : "",
+    allowedMentions: { parse: [] },
     components: [],
     files: [],
     attachments: [],
     embeds: [embed(COULEUR.succes, "🤝 Pub publiée", `Elle est dans <#${salon.id}>. [Voir](${m.url})
 
-${fiche.invitation ? `**Donne ce lien au partenaire**, pour qu'il le mette dans ta pub :
+${fiche.invitation ? `**Donne au partenaire le texte au-dessus** : c'est ta pub, avec un lien rien que pour lui.
 ${lienDe(fiche.invitation)}
-Il est rien que pour lui : \`/partenariat liste\` te dira combien de gens il ramène.` : "⚠️ Je n'ai pas pu créer un lien pour compter ses arrivées. Donne à mon rôle « Créer une invitation », puis republie."}`)]
+\`/partenariat liste\` te dira combien de gens il ramène.` : "⚠️ Je n'ai pas pu créer un lien pour compter ses arrivées. Donne à mon rôle « Créer une invitation », puis republie."}`)]
   });
 }
 __name(gererPartenariat, "gererPartenariat");
@@ -86809,6 +86923,7 @@ La prochaine arrive ${ts(cfg.backup.derniere + cfg.backup.heures * 36e5, "R")}.`
         o(Opt.Boolean, "notifier", "Prévenir ceux qui ont le rôle Notif partenariats (oui par défaut)"),
         o(Opt.Attachment, "image", "Une bannière à ajouter")
       ]),
+      sous("notre-pub", "Changer le texte de la pub de ton serveur (admins)"),
       sous("liste", "Voir les partenaires et combien de gens ils ramènent"),
       sous("retirer", "Arrêter un partenariat et enlever sa pub", [o(Opt.String, "partenaire", "Lequel", true, { autocomplete: true })])
     ],
@@ -86833,6 +86948,10 @@ La prochaine arrive ${ts(cfg.backup.derniere + cfg.backup.heures * 36e5, "R")}.`
           image: image ? { url: image.url, nom: `image.${image.contentType.split("/")[1].replace("jpeg", "jpg")}` } : null
         });
         return i.showModal(modalPub(demande?.demande));
+      }
+      if (action === "notre-pub") {
+        if (!estAdmin(i.member)) throw new Refus("Réservé aux admins.");
+        return i.showModal(modalNotrePub(guild));
       }
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       if (action === "liste") {
@@ -87208,6 +87327,12 @@ async function gererBouton(i) {
   if (zone === "setup") return gererSetup(i, action);
   if (zone === "say") return gererSay(i, action);
   if (zone === "partenariat") return gererPartenariat(i, action);
+  if (zone === "pub") {
+    const lien = lienPub(i.guild);
+    if (!lien) throw new Refus("La pub n'est pas encore prête. Préviens l'équipe.");
+    // Le texte brut, sans rien autour : sur téléphone, un appui long suffit pour le copier.
+    return i.reply({ content: couper(textePub(i.guild, lien), 2e3), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+  }
   if (zone === "profil") return gererProfil(i, action, valeur);
   if (zone === "backup") return gererBackup(i, action);
   if (zone === "roles") return gererRangement(i, action);
@@ -87365,6 +87490,7 @@ client.on(Events2.InteractionCreate, async (i) => {
         if (niveau(i.member) < 3) throw new Refus("Les partenariats sont réservés aux modérateurs et aux admins.");
         return await preparerPub(i);
       }
+      if (i.customId === "partenariat:notre") return await changerNotrePub(i);
       if (i.customId === "say:texte") {
         if (!estAdmin(i.member)) throw new Refus("Réservé aux admins.");
         const s = messagesSay.get(`${i.guild.id}:${i.user.id}`);
@@ -87605,6 +87731,7 @@ async function preparerServeur(guild) {
     niveaux.affiches = await afficherGrades(guild);
     sauver();
   }
+  await installerPub(guild).catch((e) => console.error("Salon notre-pub :", e.message));
   await majInfos(guild);
   await separerChoixAnime(guild).catch((e) => console.error("Salon choisis-tes-animes :", e.message));
   await actualiserPanneauAnime(guild).catch((e) => console.error("Liste des animes :", e.message));

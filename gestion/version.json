@@ -1,5 +1,5 @@
 {
-  "version": "1.26.0",
-  "sha256": "f7d642f1ecfb16904abb18599ce60ee30bf1548b872df30d67aaeb39bf770dc4",
-  "notes": "Réaction ✅ sous chaque épisode, liste des animes de A à Z dans choisis-tes-animes, mise à jour toute seule."
+  "version": "1.27.0",
+  "sha256": "f1a87167d9114addc9619051a722dff137c57ef545e95e61a0cb44936ddd9358",
+  "notes": "Salon notre-pub : la pub du serveur prête à copier, avec la bannière et un lien permanent."
 }
