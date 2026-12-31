@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
-  "sha256": "bbcb39629760025860d589e12736fd6d6cedd984206d3e37b68e6dcf65bb851f",
-  "notes": "`/loveroom` est réservée aux membres qui ont le rôle « 18 ans et plus »."
+  "version": "1.5.0",
+  "sha256": "ea439820daef025412eb1acdc64024821a1ed5fd75d78cc5dc44e46fa7872ad8",
+  "notes": "Mise à jour automatique : chaque nuit à 5 h, le bot installe la nouvelle version s'il y en a une. `/maj` marche toujours."
 }

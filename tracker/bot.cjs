@@ -852,8 +852,52 @@ async function surMaj(i){
   if(!process.send)return i.editReply("❌ Ce bot n'est pas démarré par le lanceur Aoka.");
   process.send({type:"maj",app:i.applicationId,jeton:i.token});
 }
-function majPret(version){process.send?.({type:"pret",version})}
-var VERSION="1.4.0";ha.on(PB.InteractionCreate,i=>{if(i.isChatInputCommand()&&i.commandName==="maj")surMaj(i).catch(e=>console.error("Erreur /maj",e))});for(const x of["SIGINT","SIGTERM"])process.once(x,async()=>{setTimeout(()=>process.exit(0),4e3);await ha.destroy().catch(()=>{});process.exit(0)});ha.on(PB.InteractionCreate,RN.traiter);ha.on(PB.VoiceStateUpdate,(t,e)=>{RN.vocalChange(t,e).catch(r=>console.error("Erreur sur un vocal",r))});ha.on(PB.MessageCreate,m=>RN.jeux.message(m));ha.on(PB.Error,t=>console.error("Erreur Discord",t));ha.once(PB.ClientReady,async()=>{RN.jeux.demarrer();console.log(`Connect\xE9 en tant que ${ha.user.tag}`);for(let[t,e]of[["APEX_API_KEY","Apex"],["FORTNITE_API_KEY","Fortnite"],["RIOT_API_KEY","LoL"],["FACEIT_API_KEY","CS2"]])Aa[t]||console.log(`Stats ${e} d\xE9sactiv\xE9es : ajoute ${t} dans config.env pour les activer`);try{await ha.application.commands.set([...Yde,MAJ_COMMANDE]),console.log(`${Yde.length} commandes enregistr\xE9es`)}catch(t){console.error("Commandes non enregistr\xE9es",t)}majPret(VERSION);for(;;)await $de.charger(ha.application).catch(t=>console.warn(`Images indisponibles : ${t.message}`)),await RN.miseAJour().catch(t=>console.error("Mise \xE0 jour interrompue",t)),await new Promise(t=>setTimeout(t,jXe))});choisirIntents(ha,Aa.DISCORD_TOKEN,la()).then(()=>ha.login(Aa.DISCORD_TOKEN)).catch(t=>{console.error(t.code==="TokenInvalid"?"Le token Discord est refus\xE9. V\xE9rifie DISCORD_TOKEN dans config.env.":`Connexion \xE0 Discord impossible : ${t.message}`),process.exit(1)});
+function majPret(version,client){process.send?.({type:"pret",version});if(process.send&&client)majAuto(version,client)}
+/* Chaque nuit à 5 h (heure de Paris) : s'il y a une nouvelle version sur GitHub, le lanceur l'installe. Sinon, rien ne redémarre. */
+function majAuto(version,client){
+  const m=n=>process.getBuiltinModule("node:"+n),fs=m("fs"),path=m("path"),crypto=m("crypto");
+  const dossier=path.dirname(process.argv[1]),suivi=path.join(dossier,"maj-auto.json");
+  const lire=()=>{try{return JSON.parse(fs.readFileSync(suivi,"utf8"))}catch{return{}}};
+  const ecrire=x=>{try{fs.writeFileSync(suivi,JSON.stringify(x))}catch(e){console.error("[maj 5 h]",e.message)}};
+  const dire=async texte=>{
+    console.log("[maj 5 h]",texte);
+    try{const {owner}=await client.application.fetch();await (owner.members?owner.owner.user:owner).send({embeds:[{description:texte,color:0x7c5cff}]})}catch(e){console.log("[maj 5 h] Message privé impossible :",e.message)}
+  };
+  const moi=crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
+  // Au redémarrage : la mise à jour de la nuit a-t-elle marché ?
+  const {encours,echec}=lire();
+  if(encours){
+    if(moi!==encours.avantSha)setTimeout(()=>{ecrire({});dire(`🌙 Mise à jour automatique : version **${version}** installée (avant : ${encours.avant}).${encours.notes?`\n\n${encours.notes}`:""}`)},30000);
+    else{
+      let tentee=false;try{tentee=fs.statSync(path.join(dossier,"bot.ancien.cjs")).mtimeMs>=encours.date}catch{}
+      ecrire(tentee?{echec:encours.sha256}:{echec});
+      if(tentee)dire(`↩️ Mise à jour automatique : la **${encours.version}** ne démarre pas. J'ai remis la **${version}**, le bot marche. Dis-le à Claude.`);
+    }
+  }
+  const telecharger=async url=>{const r=await globalThis.fetch(url,{signal:AbortSignal.timeout(30000),headers:{"User-Agent":"aoka-lanceur"}});if(!r.ok)throw new Error(`GitHub répond ${r.status}`);return Buffer.from(await r.arrayBuffer())};
+  async function verifier(){
+    // Le lanceur (index.js) sait quel dépôt et quel dossier suivre.
+    const lanceur=fs.readFileSync(path.join(dossier,"index.js"),"utf8"),lu=n=>lanceur.match(new RegExp(`const ${n} = "([^"]+)"`))[1];
+    const refs=(await telecharger(`https://github.com/${lu("DEPOT")}.git/info/refs?service=git-upload-pack`)).toString("latin1");
+    const commit=refs.match(/([0-9a-f]{40}) refs\/heads\/main\b/)[1];
+    const infos=JSON.parse((await telecharger(`https://raw.githubusercontent.com/${lu("DEPOT")}/${commit}/${lu("BOT")}/version.json`)).toString("utf8"));
+    if(infos.sha256===moi)return console.log(`[maj 5 h] Rien de nouveau, version ${version}.`);
+    const avant=lire();
+    if(infos.sha256===avant.echec)return console.log(`[maj 5 h] La ${infos.version} n'avait pas démarré : j'attends la suivante.`);
+    ecrire({...avant,encours:{version:infos.version,sha256:infos.sha256,notes:infos.notes,avant:version,avantSha:moi,date:Date.now()}});
+    process.send({type:"maj",app:client.application.id,jeton:"auto"});
+    // Toujours là 10 minutes après : le lanceur a annulé (fichier abîmé, GitHub coupé). On réessaiera demain.
+    setTimeout(()=>ecrire({echec:avant.echec}),600000).unref();
+  }
+  let jour=null,essais=0;
+  setInterval(()=>{
+    const [j,h]=new Date().toLocaleString("sv-SE",{timeZone:"Europe/Paris"}).split(/[ :]/);
+    if(h!=="05"||j===jour)return;
+    jour=j;
+    verifier().then(()=>{essais=0},e=>{console.log("[maj 5 h] Vérification impossible :",e.message);if(++essais<5)jour=null;else essais=0});
+  },60000).unref();
+}
+var VERSION="1.5.0";ha.on(PB.InteractionCreate,i=>{if(i.isChatInputCommand()&&i.commandName==="maj")surMaj(i).catch(e=>console.error("Erreur /maj",e))});for(const x of["SIGINT","SIGTERM"])process.once(x,async()=>{setTimeout(()=>process.exit(0),4e3);await ha.destroy().catch(()=>{});process.exit(0)});ha.on(PB.InteractionCreate,RN.traiter);ha.on(PB.VoiceStateUpdate,(t,e)=>{RN.vocalChange(t,e).catch(r=>console.error("Erreur sur un vocal",r))});ha.on(PB.MessageCreate,m=>RN.jeux.message(m));ha.on(PB.Error,t=>console.error("Erreur Discord",t));ha.once(PB.ClientReady,async()=>{RN.jeux.demarrer();console.log(`Connect\xE9 en tant que ${ha.user.tag}`);for(let[t,e]of[["APEX_API_KEY","Apex"],["FORTNITE_API_KEY","Fortnite"],["RIOT_API_KEY","LoL"],["FACEIT_API_KEY","CS2"]])Aa[t]||console.log(`Stats ${e} d\xE9sactiv\xE9es : ajoute ${t} dans config.env pour les activer`);try{await ha.application.commands.set([...Yde,MAJ_COMMANDE]),console.log(`${Yde.length} commandes enregistr\xE9es`)}catch(t){console.error("Commandes non enregistr\xE9es",t)}majPret(VERSION,ha);for(;;)await $de.charger(ha.application).catch(t=>console.warn(`Images indisponibles : ${t.message}`)),await RN.miseAJour().catch(t=>console.error("Mise \xE0 jour interrompue",t)),await new Promise(t=>setTimeout(t,jXe))});choisirIntents(ha,Aa.DISCORD_TOKEN,la()).then(()=>ha.login(Aa.DISCORD_TOKEN)).catch(t=>{console.error(t.code==="TokenInvalid"?"Le token Discord est refus\xE9. V\xE9rifie DISCORD_TOKEN dans config.env.":`Connexion \xE0 Discord impossible : ${t.message}`),process.exit(1)});
 /*! Bundled license information:
 
 undici/lib/web/fetch/body.js:
