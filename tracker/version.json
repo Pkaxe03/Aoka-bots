@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
-  "sha256": "48dca65762f1cd8d2e8e98dbd73881ac486bdeeadf32aa84dd39a7bf69795770",
-  "notes": "La question du jour, le quiz et le compteur arrivent sur ce bot. Nouveau : `/quiz` et `/jeux`."
+  "version": "1.4.0",
+  "sha256": "bbcb39629760025860d589e12736fd6d6cedd984206d3e37b68e6dcf65bb851f",
+  "notes": "`/loveroom` est réservée aux membres qui ont le rôle « 18 ans et plus »."
 }
