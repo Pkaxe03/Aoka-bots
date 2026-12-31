@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
-  "sha256": "5823ffc968346af88e3ec2b0267caab2f9b20d9f9a9c361a35e92ac89a579559",
-  "notes": "Nouveau : `/loveroom`, une voc privée à deux, sur demande."
+  "version": "1.3.0",
+  "sha256": "48dca65762f1cd8d2e8e98dbd73881ac486bdeeadf32aa84dd39a7bf69795770",
+  "notes": "La question du jour, le quiz et le compteur arrivent sur ce bot. Nouveau : `/quiz` et `/jeux`."
 }
