@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
-  "sha256": "576e948ac210ca5cbdba1734605269a3c53e6e7d5f22e15944399ab3aae4d8b0",
-  "notes": "Nouveau : la commande `/maj`."
+  "version": "1.2.0",
+  "sha256": "255d542876442278a6f6b8ddd0f258c4d2d9d648bfcee93088d690b407014515",
+  "notes": "Mise à jour automatique : chaque nuit à 5 h, le bot installe la nouvelle version s'il y en a une. `/maj` marche toujours."
 }
