@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
-  "sha256": "16de79d91c646dc727580def6cf38db299900b37ce73eafa0249c7b6fe7567ca",
-  "notes": "Les commandes Valorant commencent par `/valorant` : `/valorant rank`, `/valorant stats`, `/valorant 5v5`…"
+  "version": "1.2.0",
+  "sha256": "5823ffc968346af88e3ec2b0267caab2f9b20d9f9a9c361a35e92ac89a579559",
+  "notes": "Nouveau : `/loveroom`, une voc privée à deux, sur demande."
 }
