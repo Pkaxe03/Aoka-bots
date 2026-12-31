@@ -1,5 +1,5 @@
 {
-  "version": "1.30.0",
-  "sha256": "19ce4f15643d38ebb5409b850654a0850ed3819455b43fa1f3bb1cf3de0a7a36",
-  "notes": "Choix de l'âge dans tes-rôles (13-17 ans ou 18 ans et plus, une seule fois), /age pour le staff, et le « 18+ » est retiré de la pub et de la bannière."
+  "version": "1.31.0",
+  "sha256": "2917f990881a5a13ccf76a86aaa436034acc150e74832e792de2aea002f8a4c3",
+  "notes": "Ghost ping : les nouveaux sont mentionnés dans annonces et giveaways, puis le message est effacé. Réglages et envoi à tout le monde : /ghost-ping."
 }

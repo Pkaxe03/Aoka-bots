@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.30.0";
+var VERSION = "1.31.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -81640,6 +81640,7 @@ function base(guildId) {
   s.staffAcces ??= Boolean(s.grades.modo && s.grades.modo !== s.roleStaff);
   s.logs ??= {};
   s.partenaires ??= {};
+  s.ghost ??= { salons: null };
   s.ages ??= { membres: {}, cree: false };
   s.invites ??= { codes: null, liens: {}, membres: {}, bonus: {}, debut: null, cree: false };
   s.pub ??= { texte: null, lien: null, cree: false };
@@ -82004,7 +82005,70 @@ Fin automatique ${ts(b.fin, "R")}. Personne n'est expulsé sans votre accord.`
   return true;
 }
 __name(activerBlocage, "activerBlocage");
+// ─── Ghost ping ───
+// Une mention effacée aussitôt : elle ne laisse que la pastille rouge sur le salon.
+var ATTENTE_GHOST = 5e3;
+var ghostsPrevus = /* @__PURE__ */ new Map();
+async function ghostPing(salon, content, allowedMentions) {
+  const m = await salon.send({ content, allowedMentions });
+  await m.delete().catch(async (e) => {
+    if (e.code === 10008) return;
+    await new Promise((ok) => setTimeout(ok, 2e3));
+    await m.delete();
+  });
+}
+__name(ghostPing, "ghostPing");
+var salonsGhost = /* @__PURE__ */ __name((guild) => (base(guild.id).ghost.salons ?? []).map((id) => guild.channels.cache.get(id)).filter((c) => c?.isTextBased()), "salonsGhost");
+function manqueGhost(salon) {
+  const droits = salon.permissionsFor(salon.guild.members.me);
+  return [[P.ViewChannel, "Voir le salon"], [P.SendMessages, "Envoyer des messages"]].filter(([p]) => !droits?.has(p)).map(([, n]) => `« ${n} »`).join(" et ");
+}
+__name(manqueGhost, "manqueGhost");
+// Les arrivées proches sont regroupées, pour un seul message par salon.
+function prevoirGhost(membre) {
+  const { guild } = membre;
+  if (!salonsGhost(guild).length) return;
+  const attente = ghostsPrevus.get(guild.id);
+  if (attente) return void attente.add(membre.id);
+  const ids = /* @__PURE__ */ new Set([membre.id]);
+  ghostsPrevus.set(guild.id, ids);
+  setTimeout(async () => {
+    ghostsPrevus.delete(guild.id);
+    if (base(guild.id).blocage) return;
+    for (const salon of salonsGhost(guild)) {
+      const vus = [...ids].filter((id) => {
+        const m = guild.members.cache.get(id);
+        return m && salon.permissionsFor(m)?.has(P.ViewChannel);
+      });
+      for (let k = 0; k < vus.length; k += 50) {
+        const users = vus.slice(k, k + 50);
+        await ghostPing(salon, users.map((id) => `<@${id}>`).join(" "), { users }).catch((e) => console.error(`Ghost ping dans ${salon.name} :`, e.message));
+      }
+    }
+  }, ATTENTE_GHOST);
+}
+__name(prevoirGhost, "prevoirGhost");
+// Au premier démarrage : annonces et giveaways, comme demandé. Ensuite, la liste se règle avec /ghost-ping.
+function installerGhost(guild) {
+  const { ghost } = base(guild.id);
+  if (ghost.salons) return;
+  const trouves = ["annonces", "giveaways"].map((k) => salonExistant(guild, k)?.id).filter(Boolean);
+  if (!trouves.length) return;
+  ghost.salons = trouves;
+  sauver();
+}
+__name(installerGhost, "installerGhost");
+function vueGhost(guild, note) {
+  const salons = salonsGhost(guild);
+  const lignes = salons.map((c) => `• <#${c.id}>${manqueGhost(c) ? ` ⚠️ il me manque ${manqueGhost(c)}` : ""}`).join("\n");
+  return { embeds: [embed(salons.length ? COULEUR.aoka : COULEUR.neutre, "👻 Ghost ping", `${note ? `${note}\n\n` : ""}${salons.length ? `Chaque nouveau membre est mentionné dans ces salons, puis le message est effacé tout de suite :\n${lignes}` : "Aucun salon : les nouveaux ne sont pas mentionnés."}
+
+\`/ghost-ping ajouter\` ou \`retirer\` pour changer les salons
+\`/ghost-ping envoyer\` pour prévenir tout le monde maintenant`)] };
+}
+__name(vueGhost, "vueGhost");
 async function donnerRoleAuto(membre) {
+  prevoirGhost(membre);
   await donnerPionnier(membre);
   await rendreAnimes(membre);
   await rendreAge(membre);
@@ -87361,6 +87425,64 @@ var commandes = {
       return i.editReply({ embeds: [embedInvites(guild, user, user.id === i.user.id)] });
     }
   },
+  "ghost-ping": {
+    description: "Mentionner puis effacer, pour attirer les membres dans un salon",
+    admin: true,
+    options: [
+      sous("voir", "Voir les salons où les nouveaux sont mentionnés"),
+      sous("ajouter", "Mentionner les nouveaux dans un salon de plus", [o(Opt.Channel, "salon", "Le salon", true, SALON_TEXTE)]),
+      sous("retirer", "Ne plus mentionner les nouveaux dans un salon", [o(Opt.Channel, "salon", "Le salon", true, SALON_TEXTE)]),
+      sous("envoyer", "Faire un ghost ping maintenant", [
+        o(Opt.Channel, "salon", "Un seul salon (par défaut : tous ceux de la liste)", false, SALON_TEXTE),
+        o(Opt.Role, "role", "Qui mentionner (par défaut : @everyone)")
+      ])
+    ],
+    async action(i) {
+      const { guild } = i;
+      const { ghost } = base(guild.id);
+      const action = i.options.getSubcommand();
+      if (action === "voir") return i.editReply(vueGhost(guild));
+      const choisi = i.options.getChannel("salon");
+      const salon = choisi ? guild.channels.cache.get(choisi.id) : null;
+      if (choisi && !salon) throw new Refus("Je n'ai pas accès à ce salon.");
+      if (action === "ajouter") {
+        if (manqueGhost(salon)) throw new Refus(`Dans <#${salon.id}>, il me manque ${manqueGhost(salon)}.`);
+        const liste = salonsGhost(guild).map((c) => c.id);
+        if (!liste.includes(salon.id) && liste.length >= 5) throw new Refus("5 salons maximum : au-delà, les nouveaux seraient noyés. Retires-en un d'abord.");
+        ghost.salons = [.../* @__PURE__ */ new Set([...liste, salon.id])];
+        sauver();
+        return i.editReply(vueGhost(guild, `✅ <#${salon.id}> est dans la liste.`));
+      }
+      if (action === "retirer") {
+        const avait = ghost.salons?.includes(salon.id);
+        ghost.salons = (ghost.salons ?? []).filter((id) => id !== salon.id);
+        sauver();
+        return i.editReply(vueGhost(guild, avait ? `✅ <#${salon.id}> est retiré.` : `<#${salon.id}> n'était pas dans la liste.`));
+      }
+      const role = i.options.getRole("role") ?? guild.roles.everyone;
+      const tous = role.id === guild.id;
+      const cibles = salon ? [salon] : salonsGhost(guild);
+      if (!cibles.length) throw new Refus("Aucun salon dans la liste. Choisis-en un avec l'option `salon`.");
+      const faits = [];
+      const rates = [];
+      for (const c of cibles) {
+        const manque = manqueGhost(c) || (!c.permissionsFor(guild.members.me).has(P.MentionEveryone) && (tous || !role.mentionable) ? "« Mentionner @everyone, @here et tous les rôles »" : "");
+        if (manque) {
+          rates.push(`<#${c.id}> : il me manque ${manque}`);
+          continue;
+        }
+        try {
+          await ghostPing(c, tous ? "@everyone" : `<@&${role.id}>`, tous ? { parse: ["everyone"] } : { roles: [role.id] });
+          faits.push(`<#${c.id}>`);
+        } catch (e) {
+          console.error(`Ghost ping dans ${c.name} :`, e.message);
+          rates.push(`<#${c.id}> : ${erreurLisible(e)}`);
+        }
+      }
+      if (faits.length) await envoyerLog(guild, embed(COULEUR.info, "👻 Ghost ping", `${tous ? "@everyone" : `<@&${role.id}>`} dans ${faits.join(" ")}, par <@${i.user.id}>`));
+      return i.editReply({ embeds: [embed(rates.length ? COULEUR.attention : COULEUR.succes, "👻 Ghost ping", [faits.length && `Envoyé à ${tous ? "tout le monde" : `<@&${role.id}>`} dans ${faits.join(" ")}.`, ...rates.map((x) => `⚠️ ${x}`)].filter(Boolean).join("\n"))] });
+    }
+  },
   giveaway: {
     description: "Lancer et gérer des giveaways",
     niveau: 3,
@@ -88346,6 +88468,7 @@ async function preparerServeur(guild) {
   await installerPub(guild).catch((e) => console.error("Salon notre-pub :", e.message));
   await dansFile(guild, () => rattraperInvites(guild)).catch((e) => console.error("Invitations :", e.message));
   await installerAges(guild).catch((e) => console.error("Rôles d'âge :", e.message));
+  installerGhost(guild);
   await installerInvitations(guild).catch((e) => console.error("Salon invitations :", e.message));
   await majInfos(guild);
   await separerChoixAnime(guild).catch((e) => console.error("Salon choisis-tes-animes :", e.message));
