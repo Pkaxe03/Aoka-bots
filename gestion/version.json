@@ -1,5 +1,5 @@
 {
-  "version": "1.32.0",
-  "sha256": "bec6f5eb94b3dfdf3155a7512a9f3ce8bab6157a65d4d245689474d98467c0ce",
-  "notes": "La pub annonce le giveaway Nitro jusqu'au 14 janvier inclus, puis la ligne s'enlève toute seule."
+  "version": "1.33.0",
+  "sha256": "18ede6c4a6778947e23f8d9f31a45f55d6d8d513e581586586c19e3bd98dbc2f",
+  "notes": "Mise à jour automatique : chaque nuit à 5 h, le bot installe la nouvelle version s'il y en a une. `/maj` marche toujours."
 }
