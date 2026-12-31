@@ -1,5 +1,5 @@
 {
-  "version": "1.28.0",
-  "sha256": "0224624524a3ea6a6ae6bb8a981ef649cefba9370f50a2114842784b68ca00cf",
-  "notes": "La question du jour, le quiz et le compteur passent dans ton bot de jeux, avec les scores et les réglages. L'XP du quiz compte toujours ici."
+  "version": "1.29.0",
+  "sha256": "4fe85545040005ae430393458c8e6d451ae7e07794065a08362ee1050213f2a1",
+  "notes": "Suivi des invitations : salon invitations, commande /invitations (voir, lien, top), et option « invitations » dans /giveaway lancer. Le lien de la pub est maintenant au nom de chacun."
 }

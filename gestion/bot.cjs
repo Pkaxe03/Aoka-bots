@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.28.0";
+var VERSION = "1.29.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -81640,6 +81640,7 @@ function base(guildId) {
   s.staffAcces ??= Boolean(s.grades.modo && s.grades.modo !== s.roleStaff);
   s.logs ??= {};
   s.partenaires ??= {};
+  s.invites ??= { codes: null, liens: {}, membres: {}, bonus: {}, debut: null, cree: false };
   s.pub ??= { texte: null, lien: null, cree: false };
   s.compteurs ??= null;
   s.jeuxAilleurs ??= { bot: null, pris: {}, signature: null, acces: null, xpLu: null };
@@ -82419,6 +82420,7 @@ var SALONS = {
   legendegive: { c: "legende", club: "legende", lecture: true, e: "🏆", n: "giveaways-légende", sujet: "Les plus beaux giveaways du serveur.", aide: "Réservé à partir du 8e grade", memes: ["giveawaylegende", "giveawayslegendes"] },
   partenaires: { c: "partenaires", e: "🤝", n: "partenaires", lecture: true, sujet: "Les serveurs amis d'Aoka.", aide: "Les pubs des serveurs partenaires", memes: ["partenaire", "partenariat", "partenariats", "pub", "pubs", "partners"] },
   devenirpart: { c: "partenaires", lecture: true, e: "📋", n: "devenir-partenaire", sujet: "Nos conditions, et le bouton pour faire une demande.", aide: "Conditions et bouton de demande", memes: ["conditionspartenariat", "conditionspartenariats", "conditionpartenariat", "conditions"] },
+  invitations: { c: "partenaires", lecture: true, e: "📨", n: "invitations", sujet: "Qui invite qui. Ton lien et ton total : /invitations", aide: "Annonce qui a invité chaque arrivant", memes: ["invitation", "invites", "invite"] },
   notrepub: { c: "partenaires", lecture: true, e: "📣", n: "notre-pub", sujet: "La pub du serveur, prête à copier et à partager.", aide: "Ta pub, prête à copier", memes: ["notrepubs", "mapub", "pubduserveur", "pubaoka"] },
   detente: { c: "vocal", e: "🛋️", n: "Détente", voc: true, aide: "Voc ouverte à tous", memes: ["chill", "salondetente", "lounge", "general", "vocalgeneral", "vocgenerale"] },
   musique: { c: "vocal", e: "🎧", n: "Musique", voc: true, aide: "Pour ton bot musique", memes: ["music"] },
@@ -83930,14 +83932,17 @@ ${pionnier ? `
 __name(textePub, "textePub");
 var lienPub = /* @__PURE__ */ __name((guild) => base(guild.id).pub.lien ? lienDe(base(guild.id).pub.lien) : null, "lienPub");
 // Un lien permanent, créé une seule fois et remplacé s'il ne marche plus.
+var salonAccueil = /* @__PURE__ */ __name((guild) => {
+  const { salons } = base(guild.id).setup;
+  return [salons.reglement, salons.bienvenue, salons.general, guild.rulesChannelId].map((id) => guild.channels.cache.get(id)).find((c) => c?.permissionsFor(guild.members.me).has([P.ViewChannel, P.CreateInstantInvite]));
+}, "salonAccueil");
 async function assurerLienPub(guild) {
   const cfg = base(guild.id);
   if (cfg.pub.lien) {
     const inv = await lireInvitation(lienDe(cfg.pub.lien)).catch(() => true);
     if (inv === true || inv?.guild?.id === guild.id) return true;
   }
-  const moi = guild.members.me;
-  const accueil = [cfg.setup.salons.reglement, cfg.setup.salons.bienvenue, cfg.setup.salons.general, guild.rulesChannelId].map((id) => guild.channels.cache.get(id)).find((c) => c?.permissionsFor(moi).has([P.ViewChannel, P.CreateInstantInvite]));
+  const accueil = salonAccueil(guild);
   const inv = accueil ? await guild.invites.create(accueil, { maxAge: 0, maxUses: 0, unique: true, reason: "Lien de la pub du serveur" }).catch((e) => {
     console.error("Lien de la pub :", e.message);
     return null;
@@ -83970,6 +83975,236 @@ async function installerPub(guild) {
   await assurerLienPub(guild);
 }
 __name(installerPub, "installerPub");
+// ─── Invitations ───
+// Discord ne dit pas quel lien un arrivant a pris : on garde le compteur de chaque lien,
+// et à chaque arrivée on cherche celui qui a augmenté.
+var AGE_MIN_INVITE = 7 * 864e5;
+var ATTENTE_INVITE = 1500;
+var filesInvites = /* @__PURE__ */ new Map();
+// Une arrivée à la fois, pour ne pas mélanger deux personnes qui arrivent ensemble.
+function dansFile(guild, action) {
+  const f = filesInvites.get(guild.id) ?? { suite: Promise.resolve(), n: 0 };
+  filesInvites.set(guild.id, f);
+  f.n++;
+  const p = f.suite.then(action).finally(() => f.n--);
+  f.suite = p.catch(() => {
+  });
+  return p;
+}
+__name(dansFile, "dansFile");
+function ficheLien(guild, inv) {
+  const cfg = base(guild.id);
+  const auteur = inv.inviterId ?? inv.inviter?.id ?? null;
+  const bot = auteur === guild.client.user.id || (inv.inviter ?? guild.members.cache.get(auteur)?.user)?.bot;
+  const partenaire = Object.values(cfg.partenaires).find((p) => p.invitation === inv.code);
+  return {
+    n: inv.uses ?? 0,
+    max: inv.maxUses ?? 0,
+    fin: inv.expiresTimestamp ?? null,
+    par: cfg.invites.liens[inv.code] ?? (bot ? null : auteur),
+    via: inv.code === cfg.pub.lien ? "la pub du serveur" : partenaire ? `notre partenaire ${couper(partenaire.nom, 80)}` : null
+  };
+}
+__name(ficheLien, "ficheLien");
+async function lireLiens(guild) {
+  try {
+    const liste = await guild.invites.fetch({ cache: false });
+    const codes = Object.fromEntries(liste.map((inv) => [inv.code, ficheLien(guild, inv)]));
+    if (guild.features.includes("VANITY_URL")) {
+      const v = await guild.fetchVanityData().catch(() => null);
+      if (v?.code) codes[v.code] = { n: v.uses, max: 0, fin: null, par: null, via: "le lien personnalisé du serveur" };
+    }
+    return codes;
+  } catch (e) {
+    console.error("Lecture des invitations :", e.message);
+    return null;
+  }
+}
+__name(lireLiens, "lireLiens");
+function lienUtilise(avant, apres) {
+  const plus = Object.keys(apres).find((c) => apres[c].n > (avant[c]?.n ?? 0));
+  if (plus) return { code: plus, ...apres[plus] };
+  // Un lien à usage limité disparaît dès sa dernière utilisation.
+  const fini = Object.keys(avant).find((c) => !apres[c] && avant[c].max && avant[c].n + 1 >= avant[c].max && (!avant[c].fin || avant[c].fin > Date.now()));
+  return fini ? { code: fini, ...avant[fini] } : null;
+}
+__name(lienUtilise, "lienUtilise");
+function suivreArrivee(membre, douteux) {
+  const { guild, user } = membre;
+  return dansFile(guild, async () => {
+    const inv = base(guild.id).invites;
+    const avant = inv.codes;
+    let apres = await lireLiens(guild);
+    let lien = avant && apres ? lienUtilise(avant, apres) : null;
+    if (avant && apres && !lien) {
+      await new Promise((ok) => setTimeout(ok, ATTENTE_INVITE));
+      apres = await lireLiens(guild) ?? apres;
+      lien = lienUtilise(avant, apres);
+    }
+    if (apres) {
+      // Les autres hausses sont pour les personnes suivantes de la file.
+      let reste = false;
+      const codes = {};
+      for (const [c, x] of Object.entries(apres)) {
+        const vu = avant ? (avant[c]?.n ?? 0) + (c === lien?.code ? 1 : 0) : x.n;
+        if (x.n > vu) reste = true;
+        codes[c] = { ...x, n: Math.min(x.n, vu) };
+      }
+      inv.codes = codes;
+      if (reste) setTimeout(() => {
+        if (!filesInvites.get(guild.id).n && inv.codes === codes) inv.codes = apres;
+      }, 1e4).unref();
+    }
+    const connu = inv.membres[user.id];
+    if (connu) {
+      connu.parti = null;
+      sauver();
+      return { ...connu, retour: true };
+    }
+    const f = inv.membres[user.id] = {
+      par: lien?.par && lien.par !== user.id ? lien.par : null,
+      via: lien?.via ?? null,
+      t: Date.now(),
+      parti: null,
+      recent: Boolean(douteux) || Date.now() - user.createdTimestamp < AGE_MIN_INVITE
+    };
+    sauver();
+    return f;
+  });
+}
+__name(suivreArrivee, "suivreArrivee");
+function compterInvites(guildId, id) {
+  const inv = base(guildId).invites;
+  const c = { la: 0, partis: 0, recents: 0, bonus: inv.bonus[id] ?? 0, gens: [] };
+  for (const [qui, f] of Object.entries(inv.membres)) {
+    if (f.par !== id) continue;
+    c[f.parti ? "partis" : f.recent ? "recents" : "la"]++;
+    c.gens.push([qui, f]);
+  }
+  c.total = Math.max(0, c.la + c.bonus);
+  return c;
+}
+__name(compterInvites, "compterInvites");
+var texteInvites = /* @__PURE__ */ __name((n) => `**${nombre(n)}** invitation${s_(n)}`, "texteInvites");
+async function publierInvite(guild, e, prive) {
+  const salon = prive ? null : salonExistant(guild, "invitations");
+  if (salon) await salon.send({ embeds: [e], allowedMentions: { parse: [] } });
+  else await envoyerLog(guild, e, "membres");
+}
+__name(publierInvite, "publierInvite");
+async function annoncerArrivee(membre, f, prive) {
+  const { guild } = membre;
+  const qui = `<@${membre.id}> (${nomDe(membre.user)})`;
+  let texte;
+  if (f.retour) texte = `🔁 ${qui} est de retour${f.par ? `. L'invitation reste à <@${f.par}>, qui a ${texteInvites(compterInvites(guild.id, f.par).total)}` : ""}.`;
+  else if (f.par) texte = `📨 ${qui} nous rejoint, sur invitation de <@${f.par}> · ${texteInvites(compterInvites(guild.id, f.par).total)}${f.recent ? "\n⚠️ Compte trop récent : cette invitation ne compte pas." : ""}`;
+  else if (f.via) texte = `📨 ${qui} nous rejoint grâce à **${escapeMarkdown(f.via)}**.`;
+  else texte = `📨 ${qui} nous rejoint. Je n'ai pas pu voir avec quel lien.`;
+  await publierInvite(guild, embed(f.par && !f.recent ? COULEUR.succes : COULEUR.neutre, null, texte), prive);
+}
+__name(annoncerArrivee, "annoncerArrivee");
+function suivreDepart(guild, user) {
+  return dansFile(guild, async () => {
+    const { membres } = base(guild.id).invites;
+    // Quelqu'un arrivé avant le suivi : on le note, pour que son retour ne compte pas comme une nouvelle invitation.
+    const f = membres[user.id] ??= { par: null, via: null, t: null, parti: null, recent: false };
+    f.parti = Date.now();
+    sauver();
+    if (f.par && !f.recent) await publierInvite(guild, embed(COULEUR.neutre, null, `📤 ${nomDe(user)} est parti du serveur. <@${f.par}> passe à ${texteInvites(compterInvites(guild.id, f.par).total)}.`));
+  });
+}
+__name(suivreDepart, "suivreDepart");
+// Au démarrage : ce qui s'est passé pendant que le bot était éteint.
+async function rattraperInvites(guild) {
+  const inv = base(guild.id).invites;
+  const apres = await lireLiens(guild);
+  if (!inv.debut) {
+    if (!apres) return;
+    inv.debut = Date.now();
+  } else {
+    if (guild.members.cache.size >= guild.memberCount) for (const [id, f] of Object.entries(inv.membres)) {
+      if (!guild.members.cache.has(id)) f.parti ??= Date.now();
+      else f.parti = null;
+    }
+    const nouveaux = guild.members.cache.filter((m) => !m.user.bot && m.joinedTimestamp > inv.debut && !inv.membres[m.id]);
+    const hausses = inv.codes && apres ? Object.keys(apres).filter((c) => apres[c].n > (inv.codes[c]?.n ?? 0)) : [];
+    // Un seul lien a servi : c'est le bon. Sinon, impossible de savoir qui a pris lequel.
+    const seul = hausses.length === 1 && apres[hausses[0]].n - (inv.codes[hausses[0]]?.n ?? 0) >= nouveaux.size ? apres[hausses[0]] : null;
+    for (const m of nouveaux.values()) inv.membres[m.id] = {
+      par: seul?.par && seul.par !== m.id ? seul.par : null,
+      via: seul?.via ?? null,
+      t: m.joinedTimestamp,
+      parti: null,
+      recent: m.joinedTimestamp - m.user.createdTimestamp < AGE_MIN_INVITE
+    };
+  }
+  if (apres) inv.codes = apres;
+  sauver();
+}
+__name(rattraperInvites, "rattraperInvites");
+// Une seule fois, comme notre-pub : supprimé, il n'est pas recréé.
+async function installerInvitations(guild) {
+  const cfg = base(guild.id);
+  if (cfg.invites.cree) return;
+  if (!salonExistant(guild, "invitations")) {
+    if (!guild.channels.cache.has(cfg.setup.salons.partenaires) || setupsEnCours.has(guild.id)) return;
+    setupsEnCours.add(guild.id);
+    try {
+      const { soucis } = await creerServeur(guild, { style: cfg.setup.style, choix: /* @__PURE__ */ new Set(["invitations"]), roles: /* @__PURE__ */ new Set() });
+      if (!salonExistant(guild, "invitations")) return console.error("Salon invitations :", soucis.join(" "));
+    } finally {
+      setupsEnCours.delete(guild.id);
+    }
+  }
+  cfg.invites.cree = true;
+  sauver();
+}
+__name(installerInvitations, "installerInvitations");
+// Un lien permanent par membre, créé par le bot et compté pour ce membre.
+var liensEnCours = /* @__PURE__ */ new Map();
+function lienPerso(guild, user) {
+  const cle = `${guild.id}:${user.id}`;
+  if (!liensEnCours.has(cle)) liensEnCours.set(cle, creerLienPerso(guild, user).finally(() => liensEnCours.delete(cle)));
+  return liensEnCours.get(cle);
+}
+__name(lienPerso, "lienPerso");
+async function creerLienPerso(guild, user) {
+  const inv = base(guild.id).invites;
+  const ancien = Object.keys(inv.liens).find((c) => inv.liens[c] === user.id);
+  if (ancien) {
+    if (await lireInvitation(lienDe(ancien)).catch(() => true)) return lienDe(ancien);
+    delete inv.liens[ancien];
+  }
+  const accueil = salonAccueil(guild);
+  if (!accueil) throw new Refus("Je n'ai pas le droit de créer un lien. Préviens l'équipe : il me faut « Créer une invitation ».");
+  const neuf = await guild.invites.create(accueil, { maxAge: 0, maxUses: 0, unique: true, reason: `Lien de ${user.username}` });
+  inv.liens[neuf.code] = user.id;
+  if (inv.codes) inv.codes[neuf.code] = ficheLien(guild, neuf);
+  sauver();
+  return lienDe(neuf.code);
+}
+__name(creerLienPerso, "creerLienPerso");
+async function montrerLien(i) {
+  if (!i.deferred) await i.deferReply({ flags: MessageFlags.Ephemeral });
+  const lien = await lienPerso(i.guild, i.user);
+  return i.editReply({ content: lien, embeds: [embed(COULEUR.aoka, "📨 Ton lien d'invitation", `Le lien au-dessus est à ton nom : partage-le à tes potes, chaque arrivée compte pour toi.
+
+Tu as ${texteInvites(compterInvites(i.guild.id, i.user.id).total)}.
+
+Ne comptent pas : les comptes de moins de 7 jours, et ceux qui repartent.
+⚠️ Pas de lien en message privé à des inconnus : c'est du spam, et Discord peut sanctionner ton compte.`)] });
+}
+__name(montrerLien, "montrerLien");
+function embedInvites(guild, user, moi) {
+  const c = compterInvites(guild.id, user.id);
+  const f = base(guild.id).invites.membres[user.id];
+  const details = [`✅ **${c.la}** toujours là`, c.partis && `📤 **${c.partis}** reparti${s_(c.partis)}`, c.recents && `⚠️ **${c.recents}** compte${s_(c.recents)} trop récent${s_(c.recents)}`, c.bonus && `🎁 **${c.bonus > 0 ? "+" : ""}${c.bonus}** par l'équipe`].filter(Boolean).join("\n");
+  const e = embed(COULEUR.aoka, moi ? "📨 Tes invitations" : `📨 Invitations de ${couper(nomDe(user), 100)}`, `${texteInvites(c.total)}\n\n${details}${f?.par ? `\n\nArrivée sur invitation de <@${f.par}>` : ""}`);
+  const gens = c.gens.sort((a, b) => b[1].t - a[1].t).slice(0, 10);
+  if (gens.length) e.addFields({ name: "Dernières arrivées", value: gens.map(([id, x]) => `${x.parti ? "📤" : x.recent ? "⚠️" : "✅"} <@${id}> ${ts(x.t, "R")}`).join("\n") });
+  return e.setFooter({ text: `Compté depuis le ${new Date(base(guild.id).invites.debut ?? Date.now()).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}` });
+}
+__name(embedInvites, "embedInvites");
 function modalNotrePub(guild) {
   const champ = new TextInputBuilder().setCustomId("texte").setStyle(TextInputStyle.Paragraph).setMaxLength(1800).setRequired(false).setPlaceholder("Vide : le bot remet son texte");
   return new ModalBuilder().setCustomId("partenariat:notre").setTitle("La pub du serveur").addLabelComponents(
@@ -83994,7 +84229,7 @@ var INFOS_STAFF = {
     pret: /* @__PURE__ */ __name((guild) => Boolean(lienPub(guild)), "pret"),
     composants: /* @__PURE__ */ __name(() => [rangee(bouton("pub:copier", "Copier la pub", ButtonStyle.Primary, "📋"), new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(BANNIERE_PUB).setLabel("La bannière"))], "composants"),
     embeds: /* @__PURE__ */ __name((guild) => [
-      embed(COULEUR.aoka, `📣 Fais connaître ${escapeMarkdown(guild.name)}`, "Tu veux inviter un pote ou nous partager sur un autre serveur ? La pub est juste en dessous.\n\n**1.** Appuie sur **Copier la pub**.\n**2.** Reste appuyé sur le message du bot, puis **Copier le texte**.\n**3.** Colle-la là où la pub est autorisée, avec la bannière si tu peux.\n\n⚠️ Jamais en message privé à des inconnus : c'est du spam, et Discord peut sanctionner ton compte."),
+      embed(COULEUR.aoka, `📣 Fais connaître ${escapeMarkdown(guild.name)}`, "Tu veux inviter un pote ou nous partager sur un autre serveur ? La pub est juste en dessous.\n\n**1.** Appuie sur **Copier la pub**.\n**2.** Reste appuyé sur le message du bot, puis **Copier le texte**.\n**3.** Colle-la là où la pub est autorisée, avec la bannière si tu peux.\n\n📨 Le lien copié est **à ton nom** : ceux qui arrivent avec comptent dans tes `/invitations`.\n\n⚠️ Jamais en message privé à des inconnus : c'est du spam, et Discord peut sanctionner ton compte."),
       embed(COULEUR.aoka, null, textePub(guild, lienPub(guild))).setImage(BANNIERE_PUB)
     ], "embeds")
   },
@@ -84408,13 +84643,14 @@ function vueGiveaway(g) {
 Terminé ${ts(g.fin, "R")}` : `Appuie sur **Participer** pour tenter ta chance.
 
 ⏳ Fin ${ts(g.fin, "R")} (${ts(g.fin, "f")})
-🏆 **${g.gagnants}** gagnant${s_(g.gagnants)}`;
+🏆 **${g.gagnants}** gagnant${s_(g.gagnants)}${g.invites ? `
+📨 Il faut **${g.invites} invitation${s_(g.invites)}** pour participer` : ""}`;
   return {
     embeds: [embed(fini ? COULEUR.neutre : COULEUR.aoka, `🎁 ${couper(g.lot, 200)}`, `${texte}
 👥 **${n}** participant${s_(n)}
 
 Offert par <@${g.par}>`)],
-    components: fini ? [] : [rangee(bouton("give:participer", "Participer", ButtonStyle.Primary, "🎉"))]
+    components: fini ? [] : [rangee(bouton("give:participer", "Participer", ButtonStyle.Primary, "🎉"), ...g.invites ? [bouton("give:lien", "Mon lien d'invitation", ButtonStyle.Secondary, "📨")] : [])]
   };
 }
 __name(vueGiveaway, "vueGiveaway");
@@ -84422,7 +84658,7 @@ async function tirer(guild, g, combien, exclus = []) {
   const salon = guild.channels.cache.get(g.salon);
   const urne = [];
   for (const id of g.participants) {
-    if (exclus.includes(id)) continue;
+    if (exclus.includes(id) || g.invites && compterInvites(guild.id, id).total < g.invites) continue;
     const membre = guild.members.cache.get(id) ?? await guild.members.fetch(id).catch(() => null);
     if (membre && salon?.permissionsFor(membre)?.has(P.ViewChannel)) urne.push(id);
   }
@@ -84465,10 +84701,12 @@ async function participer(i) {
   if (!g || g.etat !== "ouvert" || g.fin <= Date.now()) throw new Refus("Ce giveaway est terminé.");
   if (i.user.id === g.par) throw new Refus("Tu offres ce giveaway, tu ne peux pas y participer.");
   const dedans = g.participants.includes(i.user.id);
+  const mien = g.invites ? compterInvites(i.guild.id, i.user.id).total : 0;
+  if (!dedans && g.invites && mien < g.invites) throw new Refus(`Il faut **${g.invites} invitation${s_(g.invites)}** pour participer, tu en as **${mien}**. Appuie sur **Mon lien d'invitation** pour inviter tes potes, puis reviens.`);
   g.participants = dedans ? g.participants.filter((id) => id !== i.user.id) : [...g.participants, i.user.id];
   sauver();
   await i.update(vueGiveaway(g));
-  await i.followUp({ flags: MessageFlags.Ephemeral, embeds: [embed(dedans ? COULEUR.neutre : COULEUR.succes, null, dedans ? "Tu ne participes plus. Appuie encore pour revenir." : "🎉 Tu participes, bonne chance ! Appuie encore pour te retirer.")] });
+  await i.followUp({ flags: MessageFlags.Ephemeral, embeds: [embed(dedans ? COULEUR.neutre : COULEUR.succes, null, dedans ? "Tu ne participes plus. Appuie encore pour revenir." : "🎉 Tu participes, bonne chance ! Appuie encore pour te retirer." + (g.invites ? "\n📨 Garde bien tes invitations : je les recompte au tirage." : ""))] });
 }
 __name(participer, "participer");
 var TYPE_BACKUP = "aoka-serveur";
@@ -84735,7 +84973,7 @@ async function restaurer(guild, etat) {
     for (const k of ["soiree", "club"]) if (cfg.anim[k]) cfg.anim[k].vote = null;
     if (cfg.anim.quiz) cfg.anim.quiz.en = null;
   }
-  if (reprise) Object.assign(cfg, { tickets: {}, giveaways: {}, bansTemp: {}, blocage: null, ordreRoles: null, backup: garde });
+  if (reprise) Object.assign(cfg, { tickets: {}, giveaways: {}, invites: undefined, bansTemp: {}, blocage: null, ordreRoles: null, backup: garde });
   for (const p of Object.values(cfg.partenaires)) if (autre || [...crees.salons.values()].includes(p.salon)) p.message = null;
   if (!autre && donnees.sauvegarde?.serveur === guild.id) donnees.sauvegarde.salon = ids.get(donnees.sauvegarde.salon) ?? donnees.sauvegarde.salon;
   const sansPouvoir = new Set(photo.roles.filter((r) => crees.roles.has(r.id) && !estPouvoir(BigInt(r.permissions)) && !rolesStaff(guild).includes(crees.roles.get(r.id))).map((r) => r.id));
@@ -86969,6 +87207,41 @@ var commandes = {
       return i.editReply({ content: note, embeds: [embedNiveaux(guild)] });
     }
   },
+  invitations: {
+    description: "Tes invitations, ton lien et le classement",
+    tous: true,
+    options: [
+      sous("voir", "Voir combien de personnes tu as invitées, ou un autre membre", [{ ...oMembre, required: false, description: "Toi par défaut" }]),
+      sous("lien", "Avoir ton lien d'invitation personnel"),
+      sous("top", "Ceux qui ont invité le plus de monde"),
+      sous("ajuster", "Admins : ajouter ou enlever des invitations à un membre", [oMembre, o(Opt.Integer, "nombre", "Ex. : 2 pour ajouter, -2 pour enlever", true, { min_value: -1000, max_value: 1000 })])
+    ],
+    async action(i) {
+      const { guild } = i;
+      const action = i.options.getSubcommand();
+      if (action === "lien") return montrerLien(i);
+      const { invites } = base(guild.id);
+      if (action === "top") {
+        const ids = new Set([...Object.values(invites.membres).map((f) => f.par), ...Object.keys(invites.bonus)].filter(Boolean));
+        const liste = [...ids].filter((id) => guild.members.cache.has(id)).map((id) => [id, compterInvites(guild.id, id).total]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+        const place = liste.findIndex(([id]) => id === i.user.id) + 1;
+        const e = embed(COULEUR.aoka, "🏆 Top des invitations", liste.slice(0, 10).map(([id, n], k) => `${["🥇", "🥈", "🥉"][k] ?? `**${k + 1}.**`} <@${id}> · ${texteInvites(n)}`).join("\n") || "Personne n'a encore invité. Prends ton lien avec `/invitations lien` !");
+        if (place) e.setFooter({ text: `Ta place : ${place}` });
+        return i.editReply({ embeds: [e] });
+      }
+      const user = i.options.getUser("membre") ?? i.user;
+      if (user.bot) throw new Refus("Les bots n'invitent personne.");
+      if (action === "ajuster") {
+        if (!estAdmin(i.member)) throw new Refus("Réservé aux admins.");
+        const n = i.options.getInteger("nombre");
+        invites.bonus[user.id] = (invites.bonus[user.id] ?? 0) + n;
+        if (!invites.bonus[user.id]) delete invites.bonus[user.id];
+        sauver();
+        await envoyerLog(guild, embed(COULEUR.info, "📨 Invitations ajustées", `<@${user.id}> : **${n > 0 ? "+" : ""}${n}** par <@${i.user.id}>`));
+      }
+      return i.editReply({ embeds: [embedInvites(guild, user, user.id === i.user.id)] });
+    }
+  },
   giveaway: {
     description: "Lancer et gérer des giveaways",
     niveau: 3,
@@ -86977,7 +87250,8 @@ var commandes = {
         o(Opt.String, "lot", "Ce qu'il y a à gagner", true, { max_length: 200 }),
         o(Opt.Integer, "duree", "Combien de temps il dure", true, { choices: DUREES_GIVE.map(([value, name]) => ({ name, value })) }),
         o(Opt.Integer, "gagnants", "Nombre de gagnants (1 par défaut)", false, { min_value: 1, max_value: 20 }),
-        o(Opt.Channel, "salon", "Où le lancer (ici par défaut)", false, SALON_TEXTE)
+        o(Opt.Channel, "salon", "Où le lancer (ici par défaut)", false, SALON_TEXTE),
+        o(Opt.Integer, "invitations", "Invitations minimum pour participer (aucune par défaut)", false, { min_value: 1, max_value: 100 })
       ]),
       sous("terminer", "Tirer les gagnants tout de suite", [o(Opt.String, "giveaway", "Lequel", true, { autocomplete: true })]),
       sous("retirage", "Tirer un autre gagnant", [o(Opt.String, "giveaway", "Lequel", true, { autocomplete: true })]),
@@ -86994,7 +87268,7 @@ var commandes = {
         if (!salon?.isTextBased()) throw new Refus("Je n'ai pas accès à ce salon.");
         if (cfg.tickets[salon.id]) throw new Refus("Pas de giveaway dans un ticket.");
         if (!salon.permissionsFor(i.member).has(P.ViewChannel)) throw new Refus("Tu n'as pas accès à ce salon.");
-        const g2 = { salon: salon.id, lot: i.options.getString("lot").trim(), fin: Date.now() + i.options.getInteger("duree") * 36e5, gagnants: i.options.getInteger("gagnants") ?? 1, par: i.user.id, participants: [], etat: "ouvert", tirage: [] };
+        const g2 = { salon: salon.id, lot: i.options.getString("lot").trim(), fin: Date.now() + i.options.getInteger("duree") * 36e5, gagnants: i.options.getInteger("gagnants") ?? 1, par: i.user.id, participants: [], etat: "ouvert", tirage: [], invites: i.options.getInteger("invitations") ?? 0 };
         const m = await salon.send(vueGiveaway(g2));
         cfg.giveaways[m.id] = g2;
         sauver();
@@ -87462,7 +87736,7 @@ var definitions = Object.entries(commandes).map(([name, c]) => ({
   default_member_permissions: c.tous ? null : String(c.admin ? P.ManageGuild : P.ModerateMembers)
 }));
 var client = new Client2({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildModeration, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates],
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildModeration, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildInvites],
   partials: [Partials.Message, Partials.GuildMember, Partials.Channel],
   allowedMentions: { parse: [] },
   makeCache: Options2.cacheWithLimits({ ...Options2.DefaultMakeCacheSettings, MessageManager: 500 })
@@ -87541,15 +87815,16 @@ async function gererBouton(i) {
   if (zone === "say") return gererSay(i, action);
   if (zone === "partenariat") return gererPartenariat(i, action);
   if (zone === "pub") {
-    const lien = lienPub(i.guild);
+    await i.deferReply(prive);
+    const lien = await lienPerso(i.guild, i.user).catch(() => null) ?? lienPub(i.guild);
     if (!lien) throw new Refus("La pub n'est pas encore prête. Préviens l'équipe.");
     // Le texte brut, sans rien autour : sur téléphone, un appui long suffit pour le copier.
-    return i.reply({ content: couper(textePub(i.guild, lien), 2e3), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+    return i.editReply({ content: couper(textePub(i.guild, lien), 2e3), allowedMentions: { parse: [] } });
   }
   if (zone === "profil") return gererProfil(i, action, valeur);
   if (zone === "backup") return gererBackup(i, action);
   if (zone === "roles") return gererRangement(i, action);
-  if (zone === "give") return participer(i);
+  if (zone === "give") return action === "lien" ? montrerLien(i) : participer(i);
   if (zone === "top") return i.update(pageTop(i.guild, Number(action), i.user.id));
   if (zone === "univers") return choisirUnivers(i, action);
   if (zone === "quiz") return gererQuiz(i, action, valeur, i.customId.split(":")[3]);
@@ -87799,6 +88074,8 @@ sur(Events2.GuildMemberAdd, async (membre) => {
       await activerBlocage(guild, liste.map((a) => a.id));
     }
   }
+  // Sans attendre : retrouver le lien peut prendre deux secondes.
+  suivreArrivee(membre, bloque).then((x) => annoncerArrivee(membre, x, bloque)).catch((e2) => console.error("Invitation de l'arrivant :", e2.message));
   const age = Date.now() - user.createdTimestamp;
   const passe = cfg.sanctions.filter((x) => x.cible === user.id && x.type !== "clear" && !x.retire).length;
   const e = embed(COULEUR.succes, "📥 Arrivée", `<@${user.id}> (${nomDe(user)})
@@ -87849,6 +88126,7 @@ sur(Events2.GuildMemberUpdate, async (avant, apres) => {
 sur(Events2.GuildMemberRemove, async (membre) => {
   const { guild, user } = membre;
   if (user.id === client.user.id) return;
+  if (!user.bot) suivreDepart(guild, user).catch((e2) => console.error("Invitation du départ :", e2.message));
   const profil = idsProfil(base(guild.id));
   const roles = membre.roles?.cache?.filter((r) => r.id !== guild.id && !profil.includes(r.id)).map((r) => `<@&${r.id}>`).join(" ");
   const e = embed(COULEUR.neutre, user.bot ? "🤖 Bot parti" : "📤 Départ", `<@${user.id}> (${nomDe(user)})${membre.joinedTimestamp ? `
@@ -87946,6 +88224,8 @@ async function preparerServeur(guild) {
     sauver();
   }
   await installerPub(guild).catch((e) => console.error("Salon notre-pub :", e.message));
+  await dansFile(guild, () => rattraperInvites(guild)).catch((e) => console.error("Invitations :", e.message));
+  await installerInvitations(guild).catch((e) => console.error("Salon invitations :", e.message));
   await majInfos(guild);
   await separerChoixAnime(guild).catch((e) => console.error("Salon choisis-tes-animes :", e.message));
   await actualiserPanneauAnime(guild).catch((e) => console.error("Liste des animes :", e.message));
@@ -87962,7 +88242,14 @@ async function preparerServeur(guild) {
 }
 __name(preparerServeur, "preparerServeur");
 sur(Events2.GuildCreate, preparerServeur);
-sur(Events2.GuildAvailable, (guild) => guild.members.fetch());
+sur(Events2.GuildAvailable, async (guild) => {
+  await guild.members.fetch();
+  await dansFile(guild, () => rattraperInvites(guild));
+});
+sur(Events2.InviteCreate, (inv) => {
+  const cfg = inv.guild ? base(inv.guild.id).invites : null;
+  if (cfg?.codes) cfg.codes[inv.code] ??= ficheLien(inv.guild, inv);
+});
 client.once(Events2.ClientReady, async () => {
   console.log(`✅ Connecté en tant que ${client.user.username} (Aoka Gestion ${VERSION})`);
   if (!client.guilds.cache.size) console.log("   ➜ Le bot n'est sur aucun serveur : utilise le lien d'invitation");
