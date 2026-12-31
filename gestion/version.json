@@ -1,5 +1,5 @@
 {
-  "version": "1.31.0",
-  "sha256": "2917f990881a5a13ccf76a86aaa436034acc150e74832e792de2aea002f8a4c3",
-  "notes": "Ghost ping : les nouveaux sont mentionnés dans annonces et giveaways, puis le message est effacé. Réglages et envoi à tout le monde : /ghost-ping."
+  "version": "1.32.0",
+  "sha256": "bec6f5eb94b3dfdf3155a7512a9f3ce8bab6157a65d4d245689474d98467c0ce",
+  "notes": "La pub annonce le giveaway Nitro jusqu'au 14 janvier inclus, puis la ligne s'enlève toute seule."
 }

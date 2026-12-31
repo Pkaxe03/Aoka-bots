@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.31.0";
+var VERSION = "1.32.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -84063,7 +84063,11 @@ Les messages et le vocal s'additionnent. Tu portes seulement ton grade le plus h
 // ─── La pub du serveur, prête à copier ───
 var BANNIERE_PUB = "https://raw.githubusercontent.com/Pkaxe03/Aoka-bots/main/gestion/banniere-2.png";
 var JEUX_PUB = ["Valorant", "Apex", "Fortnite", "LoL", "Rocket League", "CS2"];
-function textePub(guild, lien) {
+// Ajouté à la pub jusqu'au 14 janvier 2027 inclus (heure de Paris), puis retiré tout seul.
+var ANNONCE_PUB = { fin: Date.parse("2027-01-15T00:00:00+01:00"), texte: "🎁 **Giveaway Discord Nitro en ce moment !** Les conditions sont dans le salon giveaways." };
+var annoncePub = /* @__PURE__ */ __name(() => Date.now() < ANNONCE_PUB.fin, "annoncePub");
+var annonceVue = annoncePub();
+function textePub(guild, lien, avecAnnonce = annoncePub()) {
   const cfg = base(guild.id);
   const a = cfg.anim;
   // Les jeux que le Tracker a vraiment installés, reconnus à leur rôle « Joueur … ».
@@ -84096,7 +84100,9 @@ ${pionnier ? `
 ` : ""}
 👉 {lien}`;
   const texte = cfg.pub.texte?.replace(" · 18+", "").replace(/^🔞 Réservé aux 18 ans et plus\n/m, "") ?? defaut;
-  return texte.includes("{lien}") ? texte.replaceAll("{lien}", lien) : `${texte}\n👉 ${lien}`;
+  const complet = texte.includes("{lien}") ? texte : `${texte}\n👉 {lien}`;
+  // Juste au-dessus de la ligne du lien.
+  return (avecAnnonce ? complet.replace(/^.*\{lien\}/m, (ligne) => `${ANNONCE_PUB.texte}\n${ligne}`) : complet).replaceAll("{lien}", lien);
 }
 __name(textePub, "textePub");
 var lienPub = /* @__PURE__ */ __name((guild) => base(guild.id).pub.lien ? lienDe(base(guild.id).pub.lien) : null, "lienPub");
@@ -84377,7 +84383,7 @@ __name(embedInvites, "embedInvites");
 function modalNotrePub(guild) {
   const champ = new TextInputBuilder().setCustomId("texte").setStyle(TextInputStyle.Paragraph).setMaxLength(1800).setRequired(false).setPlaceholder("Vide : le bot remet son texte");
   return new ModalBuilder().setCustomId("partenariat:notre").setTitle("La pub du serveur").addLabelComponents(
-    new LabelBuilder().setLabel("Texte de la pub").setDescription("{lien} est remplacé par l'invitation du serveur.").setTextInputComponent(champ.setValue(couper(textePub(guild, "{lien}"), 1800)))
+    new LabelBuilder().setLabel("Texte de la pub").setDescription("{lien} est remplacé par l'invitation du serveur.").setTextInputComponent(champ.setValue(couper(textePub(guild, "{lien}", false), 1800)))
   );
 }
 __name(modalNotrePub, "modalNotrePub");
@@ -88516,6 +88522,10 @@ client.once(Events2.ClientReady, async () => {
     for (const guild of client.guilds.cache.values()) {
       const { backup } = base(guild.id);
       if (backup && Date.now() - backup.derniere >= backup.heures * 36e5 && Date.now() - (backup.essai ?? 0) > 60 * 6e4) await envoyerBackup(guild);
+    }
+    if (annonceVue !== annoncePub()) {
+      annonceVue = annoncePub();
+      for (const guild of client.guilds.cache.values()) await majInfos(guild).catch((e) => console.error("Fin de l'annonce dans la pub :", e.message));
     }
     if (donnees.sauvegarde && Date.now() - donnees.sauvegarde.derniere >= JOUR && Date.now() - essaiSauvegarde > 60 * 6e4) await envoyerSauvegarde();
   }, "verifier");
