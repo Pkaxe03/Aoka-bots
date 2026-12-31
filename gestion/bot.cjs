@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.29.0";
+var VERSION = "1.30.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -81640,6 +81640,7 @@ function base(guildId) {
   s.staffAcces ??= Boolean(s.grades.modo && s.grades.modo !== s.roleStaff);
   s.logs ??= {};
   s.partenaires ??= {};
+  s.ages ??= { membres: {}, cree: false };
   s.invites ??= { codes: null, liens: {}, membres: {}, bonus: {}, debut: null, cree: false };
   s.pub ??= { texte: null, lien: null, cree: false };
   s.compteurs ??= null;
@@ -82006,6 +82007,7 @@ __name(activerBlocage, "activerBlocage");
 async function donnerRoleAuto(membre) {
   await donnerPionnier(membre);
   await rendreAnimes(membre);
+  await rendreAge(membre);
   const id = base(membre.guild.id).roleAuto;
   if (!id || membre.roles.cache.has(id)) return;
   try {
@@ -82392,7 +82394,7 @@ var SALONS = {
   giveaways2: { c: "animation", option: true, e: "🎊", n: "giveaways-2", lecture: true, sujet: "Le deuxième salon de giveaways.", aide: "Facultatif : un seul salon suffit pour en lancer plusieurs", memes: ["giveaway2", "giveaways2"] },
   preuves: { c: "animation", e: "📸", n: "preuves", lecture: true, sujet: "Les lots des giveaways bien remis à leurs gagnants.", aide: "Preuves des giveaways remis", memes: ["preuve", "preuvesgiveaway", "preuvesgiveaways"] },
   roles: { c: "accueil", e: "🔔", n: "notifications", lecture: true, sujet: "Choisis ce pour quoi tu veux être prévenu.", aide: "Boutons pour choisir ses notifs", memes: ["notif", "notifs", "roles", "role", "autoroles", "autorole", "choisistesroles", "getroles"] },
-  profil: { c: "accueil", e: "🎭", n: "tes-rôles", lecture: true, sujet: "Choisis tes rôles. Tout est facultatif, et tu peux changer quand tu veux.", aide: "Menus pour choisir ses rôles", memes: ["selfroles", "profil", "choisirtesroles", "choisirsesroles", "vosroles"] },
+  profil: { c: "accueil", e: "🎭", n: "tes-rôles", lecture: true, sujet: "Choisis tes rôles. Tout est facultatif, et tu peux changer quand tu veux, sauf ton âge.", aide: "Menus pour choisir ses rôles", memes: ["selfroles", "profil", "choisirtesroles", "choisirsesroles", "vosroles"] },
   tickets: { c: "accueil", e: "🎫", n: "contacter-le-staff", lecture: true, sujet: "Aide, signalement ou candidature : choisis un bouton.", aide: "Avec le panneau de tickets", memes: ["tickets", "ticket", "support", "contact", "contactstaff", "ouvrirunticket", "creerunticket"] },
   general: { c: "communaute", e: "💬", n: "général", sujet: "On parle de tout, dans la bonne humeur.", aide: "Le cœur du serveur", memes: ["generale", "discussion", "discussions", "discussiongenerale", "chat", "chatgeneral", "generalchat", "blabla", "tchat"] },
   question: { c: "communaute", anim: true, e: "💭", n: "question-du-jour", sujet: "Une question chaque jour. Réponds, et réagis aux réponses des autres !", aide: "Avec /animations installer", memes: ["questiondujour", "qotd", "questions"] },
@@ -82566,6 +82568,8 @@ function accesClub(guild, x) {
 }
 __name(accesClub, "accesClub");
 var PROFILS = {
+  // Les noms des rôles d'âge sont lus par le bot de jeux pour /loveroom : ne pas les changer.
+  age: { e: "🎂", n: "Âge", seul: true, fixe: true, choix: { mineur: ["🌱", "13-17 ans"], majeur: ["🌳", "18 ans et plus"] } },
   genre: { e: "👤", n: "Genre", seul: true, choix: { homme: ["👨", "Homme"], femme: ["👩", "Femme"], nonbinaire: ["🧑", "Non-binaire"] } },
   relation: { e: "💞", n: "Relation", seul: true, intime: true, choix: { celibataire: ["💚", "Célibataire"], couple: ["❤️", "En couple"], complique: ["💛", "C'est compliqué"] } },
   orientation: { e: "🌈", n: "Orientation", seul: true, intime: true, choix: { hetero: ["🤍", "Hétéro"], gay: ["💙", "Gay"], lesbienne: ["🧡", "Lesbienne"], bi: ["💜", "Bi"], pan: ["🩷", "Pan"], ace: ["🖤", "Asexuel"] } },
@@ -82605,7 +82609,7 @@ function panneauProfil(guild) {
   return {
     embeds: [embed(COULEUR.aoka, "🎭 Choisis tes rôles", `Appuie sur un bouton pour te présenter.
 
-Tout est **facultatif** : mets seulement ce que tu veux bien montrer. Tes rôles sont visibles par tout le serveur, et tu peux les changer ou les enlever quand tu veux.`)],
+Tout est **facultatif** : mets seulement ce que tu veux bien montrer. Tes rôles sont visibles par tout le serveur, et tu peux les changer ou les enlever quand tu veux.${groupes.includes("age") ? "\n\n🎂 **Seule exception, l'âge** : tu le choisis une seule fois, ensuite seul le staff peut le corriger." : ""}`)],
     components: rangees
   };
 }
@@ -82641,9 +82645,111 @@ async function montrerProfil(envoyer, membre, g, note) {
 }
 __name(montrerProfil, "montrerProfil");
 var profilsEnCours = /* @__PURE__ */ new Set();
+// ─── Âge ───
+// Choisi une seule fois. On le garde en mémoire : quitter le serveur et revenir ne permet pas d'en changer.
+var roleAge = /* @__PURE__ */ __name((guild, k) => guild.roles.cache.get(base(guild.id).profils.age?.[k]) ?? null, "roleAge");
+var autreAge = /* @__PURE__ */ __name((k) => k === "majeur" ? "mineur" : "majeur", "autreAge");
+function ageDe(membre) {
+  const { membres } = base(membre.guild.id).ages;
+  return membres[membre.id] ?? ["mineur", "majeur"].find((k) => membre.roles.cache.has(roleAge(membre.guild, k)?.id)) ?? null;
+}
+__name(ageDe, "ageDe");
+async function mettreAge(membre, k, raison) {
+  const { guild } = membre;
+  const role = roleAge(guild, k);
+  if (!role) throw new Refus("Le rôle de cet âge n'existe plus. Préviens le staff.");
+  verifierRoleAuto(guild, role);
+  const { membres } = base(guild.id).ages;
+  const avant = membres[membre.id];
+  membres[membre.id] = k;
+  try {
+    const autre = roleAge(guild, autreAge(k));
+    if (autre && membre.roles.cache.has(autre.id)) await membre.roles.remove(autre.id, raison);
+    if (!membre.roles.cache.has(role.id)) await membre.roles.add(role.id, raison);
+  } catch (e) {
+    if (avant) membres[membre.id] = avant;
+    else delete membres[membre.id];
+    throw e;
+  }
+  sauver();
+  return role;
+}
+__name(mettreAge, "mettreAge");
+async function choisirAge(i, action) {
+  const { guild, member: membre } = i;
+  const cle = `${guild.id}:${membre.id}`;
+  const deja = ageDe(membre);
+  if (deja) {
+    const role = roleAge(guild, deja);
+    if (!base(guild.id).ages.membres[membre.id] || role && !membre.roles.cache.has(role.id)) await mettreAge(membre, deja, "Âge déjà choisi");
+    throw new Refus(`Ton âge est déjà enregistré : <@&${role?.id}>. Une erreur ? Ouvre un ticket, le staff peut le corriger.`);
+  }
+  if (action === "ouvrir") return i.reply({
+    flags: MessageFlags.Ephemeral,
+    embeds: [embed(COULEUR.aoka, "🎂 Ton âge", "Choisis ta vraie tranche d'âge.\n\n⚠️ **Tu ne pourras plus la changer toi-même** : en cas d'erreur, il faudra voir avec le staff.\n\nLes moins de 13 ans n'ont pas le droit d'utiliser Discord.")],
+    components: [rangee(...Object.entries(PROFILS.age.choix).filter(([k]) => roleAge(guild, k)).map(([k, [e, n]]) => bouton(`profil:${k}:age`, n, ButtonStyle.Primary, e)))]
+  });
+  if (!PROFILS.age.choix[action]) return void 0;
+  if (profilsEnCours.has(cle)) throw new Refus("Attends une seconde, ton choix précédent est en cours.");
+  profilsEnCours.add(cle);
+  try {
+    await i.deferUpdate();
+    const role = await mettreAge(membre, action, "Choix du membre");
+    return await i.editReply({ embeds: [embed(COULEUR.succes, "🎂 C'est enregistré", `Tu as le rôle <@&${role.id}>. En cas d'erreur, ouvre un ticket.`)], components: [] });
+  } finally {
+    profilsEnCours.delete(cle);
+  }
+}
+__name(choisirAge, "choisirAge");
+// Un rôle d'âge changé à la main dans Discord par le staff : on suit.
+async function suivreAge(avant, apres) {
+  const { guild } = apres;
+  const { membres } = base(guild.id).ages;
+  for (const k of ["mineur", "majeur"]) {
+    const id = roleAge(guild, k)?.id;
+    if (!id || avant.roles.cache.has(id) || !apres.roles.cache.has(id) || membres[apres.id] === k) continue;
+    return mettreAge(apres, k, "Changé par le staff");
+  }
+  const garde = membres[apres.id];
+  const id = garde && roleAge(guild, garde)?.id;
+  // Rôle retiré par le staff : le membre peut choisir à nouveau.
+  if (id && avant.roles.cache.has(id) && !apres.roles.cache.has(id)) {
+    delete membres[apres.id];
+    sauver();
+  }
+}
+__name(suivreAge, "suivreAge");
+async function rendreAge(membre) {
+  const k = base(membre.guild.id).ages.membres[membre.id];
+  if (k && roleAge(membre.guild, k)) await mettreAge(membre, k, "Âge déjà choisi").catch((e) => console.error("Rôle d'âge :", e.message));
+}
+__name(rendreAge, "rendreAge");
+// Une seule fois, pour les serveurs installés avant ces rôles.
+async function installerAges(guild) {
+  const cfg = base(guild.id);
+  if (cfg.ages.cree) return;
+  if (!profilComplet(guild, "age")) {
+    const profil = salonExistant(guild, "profil");
+    if (!profil && !guild.channels.cache.has(cfg.setup.salons.bienvenue) || setupsEnCours.has(guild.id)) return;
+    if (profil) cfg.setup.salons.profil = profil.id;
+    setupsEnCours.add(guild.id);
+    try {
+      const { soucis } = await creerServeur(guild, { style: cfg.setup.style, choix: new Set(profil ? [] : ["profil"]), roles: /* @__PURE__ */ new Set(["profil-age"]) });
+      if (!profilComplet(guild, "age")) return console.error("Rôles d'âge :", soucis.join(" "));
+    } finally {
+      setupsEnCours.delete(guild.id);
+    }
+  }
+  const salon = guild.channels.cache.get(cfg.setup.salons.profil);
+  if (salon?.topic === "Choisis tes rôles. Tout est facultatif, et tu peux changer quand tu veux.") await salon.setTopic(SALONS.profil.sujet, "Choix de l'âge").catch((e) => console.error("Sujet du salon des rôles :", e.message));
+  cfg.ages.cree = true;
+  sauver();
+}
+__name(installerAges, "installerAges");
 async function gererProfil(i, action, g) {
   const { guild, member: membre } = i;
   if (!PROFILS[g] || !groupesOuverts(guild).includes(g)) throw new Refus("Ces rôles n'existent plus. Préviens le staff.");
+  if (PROFILS[g].fixe) return choisirAge(i, action);
   if (action === "ouvrir") return montrerProfil((vue) => i.reply({ ...vue, flags: MessageFlags.Ephemeral }), membre, g);
   if (action !== "choisir") return void 0;
   const cle = `${guild.id}:${membre.id}`;
@@ -83891,7 +83997,7 @@ Les messages et le vocal s'additionnent. Tu portes seulement ton grade le plus h
   }
 };
 // ─── La pub du serveur, prête à copier ───
-var BANNIERE_PUB = "https://raw.githubusercontent.com/Pkaxe03/Aoka-bots/main/gestion/banniere.png";
+var BANNIERE_PUB = "https://raw.githubusercontent.com/Pkaxe03/Aoka-bots/main/gestion/banniere-2.png";
 var JEUX_PUB = ["Valorant", "Apex", "Fortnite", "LoL", "Rocket League", "CS2"];
 function textePub(guild, lien) {
   const cfg = base(guild.id);
@@ -83908,7 +84014,7 @@ function textePub(guild, lien) {
   const semaine = [a?.installe && a.question.actif && "Question du jour", a?.installe && a.quiz.actif && "quiz anime et gaming", "giveaways", cfg.niveaux.actif && "grades à débloquer"].filter(Boolean).join(", ");
   const pionnier = a?.installe && guild.roles.cache.has(cfg.setup.roles.pionnier) && a.pionnier.ids.length < a.pionnier.max;
   const defaut = `# ✦ ${guild.name.trim().toUpperCase()} ✦
-**Gaming et manga · Communauté française · 18+**
+**Gaming et manga · Communauté française**
 
 Tu cherches des mates pour ce soir, ou des gens avec qui parler du dernier épisode ? Viens te poser avec nous.
 
@@ -83924,9 +84030,8 @@ ${anime.map((x) => `> ${x}`).join("\n")}
 ${pionnier ? `
 🌟 On vient d'ouvrir : les **${a.pionnier.max} premiers membres** ont un rôle Pionnier.
 ` : ""}
-🔞 Réservé aux 18 ans et plus
 👉 {lien}`;
-  const texte = cfg.pub.texte ?? defaut;
+  const texte = cfg.pub.texte?.replace(" · 18+", "").replace(/^🔞 Réservé aux 18 ans et plus\n/m, "") ?? defaut;
   return texte.includes("{lien}") ? texte.replaceAll("{lien}", lien) : `${texte}\n👉 ${lien}`;
 }
 __name(textePub, "textePub");
@@ -84241,7 +84346,7 @@ var INFOS_STAFF = {
       { name: "✦ Ce qu'on demande", value: "• Un serveur **actif**, avec un règlement et une équipe présente\n• Un public proche du nôtre : jeux ou communauté\n• Un lien d'invitation **permanent**\n• Notre pub laissée en place dans un salon visible" },
       { name: "✦ Ce qu'on refuse", value: "• Triche, vente de comptes, faux cadeaux, arnaques\n• Contenu sexuel, haineux ou illégal\n• Pub envoyée en messages privés\n• Mentions @everyone ou @here" },
       { name: "✦ Comment ça se passe", value: "**1.** Appuie sur le bouton et remplis le formulaire.\n**2.** L'équipe regarde ton serveur et te répond dans ton ticket.\n**3.** Si c'est bon, on échange nos pubs." },
-      { name: "✦ Bon à savoir", value: "Notre serveur est réservé aux **18 ans et plus** : précise-le avec notre pub.\nUn partenariat s'arrête si le lien ne marche plus ou si notre pub est retirée." }
+      { name: "✦ Bon à savoir", value: "Un partenariat s'arrête si le lien ne marche plus ou si notre pub est retirée." }
     )], "embeds")
   },
   regstaff: {
@@ -84287,7 +84392,7 @@ Tu hésites ? Fais un \`/mute\` court et demande à l'équipe.` },
       { name: "🟡 Léger", value: "**Flood, hors-sujet répété** : rappel → warn → mute 10 min\n**Bruit volontaire en vocal** : rappel → warn → mute 1 h\n**Pub ou lien d'invitation** : warn → mute 1 jour → kick\n**Tricherie à un giveaway** : warn → exclusion des giveaways → tempban 7 jours" },
       { name: "🟠 Sérieux", value: "**Insultes** : warn → mute 1 h → mute 1 jour\n**Provocations, harcèlement** : mute 1 jour → tempban 7 jours → ban\n**Contenu choquant ou sexuel** : mute 1 jour → tempban 7 jours → ban\n**MP non voulus, insistance** : mute 1 jour → tempban 14 jours → ban\n**Triche, vente de comptes** : tempban 7 jours → ban" },
       { name: "🔴 Grave : ban direct", value: "Propos racistes, homophobes ou haineux assumés\nMenaces\nInfos privées ou photos partagées sans accord\nArnaque, vol de compte, lien piégé\nRaid ou contournement d'un ban" },
-      { name: "🚨 À remonter tout de suite à un admin", value: "**Membre qui semble mineur** sur un espace réservé aux adultes.\n**Contenu sexuel impliquant un mineur** : ban et signalement à Discord. Ne l'enregistre pas, ne le repartage pas, même comme preuve.\n**Quelqu'un qui parle de se faire du mal** : ne sanctionne pas, écoute, et oriente vers le **3114** (France, gratuit, 24 h/24) ou les urgences." },
+      { name: "🚨 À remonter tout de suite à un admin", value: "**Adulte qui drague un mineur** ou insiste en privé.\n**Membre qui semble mineur** avec le rôle 18 ans et plus : corrige avec `/age`.\n**Contenu sexuel impliquant un mineur** : ban et signalement à Discord. Ne l'enregistre pas, ne le repartage pas, même comme preuve.\n**Quelqu'un qui parle de se faire du mal** : ne sanctionne pas, écoute, et oriente vers le **3114** (France, gratuit, 24 h/24) ou les urgences." },
       { name: "✦ Rappel", value: `Les warns s'additionnent : ${WARNS_MUTE} donnent un mute d'1 h, ${WARNS_ALERTE} une alerte à l'équipe. Un ban définitif se décide à deux quand c'est possible.` }
     )], "embeds")
   }
@@ -86897,6 +87002,20 @@ var commandes = {
 **Total :** ${warnsActifs(i.guild.id, user.id).length} actif(s)`);
     }
   },
+  age: {
+    description: "Corriger l'âge d'un membre (13-17 ans ou 18 ans et plus)",
+    niveau: 3,
+    options: [oMembre, o(Opt.String, "tranche", "Sa vraie tranche d'âge", true, { choices: Object.entries(PROFILS.age.choix).map(([value, [, name]]) => ({ name, value })) })],
+    async action(i) {
+      const user = i.options.getUser("membre");
+      if (user.bot) throw new Refus("Les bots n'ont pas d'âge.");
+      const membre = await chercherMembre(i, user);
+      if (!membre) throw new Refus("Ce membre n'est pas sur le serveur.");
+      const role = await mettreAge(membre, i.options.getString("tranche"), `Corrigé par ${i.user.username}`);
+      await envoyerLog(i.guild, embed(COULEUR.info, "🎂 Âge corrigé", `<@${user.id}> : <@&${role.id}>, par <@${i.user.id}>`));
+      return i.editReply({ embeds: [embed(COULEUR.succes, null, `🎂 <@${user.id}> a maintenant le rôle <@&${role.id}>.`)] });
+    }
+  },
   mute: {
     description: "Rendre un membre muet pendant un temps (5 min à 28 jours)",
     options: [oMembre, o(Opt.Integer, "duree", "Pendant combien de temps", true, { choices: DUREES.map(([value, name]) => ({ name, value })) }), oRaison],
@@ -88117,6 +88236,7 @@ sur(Events2.VoiceStateUpdate, async (avant, apres) => {
 });
 sur(Events2.GuildMemberUpdate, async (avant, apres) => {
   if (avant.pending === true && apres.pending === false && !apres.user.bot && !base(apres.guild.id).blocage) await donnerRoleAuto(apres);
+  if (!avant.partial && !apres.user.bot) await suivreAge(avant, apres);
   if (avant.partial || apres.user.bot || !apres.roles.cache.some((r) => !avant.roles.cache.has(r.id) && !r.managed && roleDeJeu(r))) return;
   const jeux = roleExistant(apres.guild, "jeux");
   if (!jeux || apres.roles.cache.has(jeux.id)) return;
@@ -88225,6 +88345,7 @@ async function preparerServeur(guild) {
   }
   await installerPub(guild).catch((e) => console.error("Salon notre-pub :", e.message));
   await dansFile(guild, () => rattraperInvites(guild)).catch((e) => console.error("Invitations :", e.message));
+  await installerAges(guild).catch((e) => console.error("Rôles d'âge :", e.message));
   await installerInvitations(guild).catch((e) => console.error("Salon invitations :", e.message));
   await majInfos(guild);
   await separerChoixAnime(guild).catch((e) => console.error("Salon choisis-tes-animes :", e.message));

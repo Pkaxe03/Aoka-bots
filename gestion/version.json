@@ -1,5 +1,5 @@
 {
-  "version": "1.29.0",
-  "sha256": "4fe85545040005ae430393458c8e6d451ae7e07794065a08362ee1050213f2a1",
-  "notes": "Suivi des invitations : salon invitations, commande /invitations (voir, lien, top), et option « invitations » dans /giveaway lancer. Le lien de la pub est maintenant au nom de chacun."
+  "version": "1.30.0",
+  "sha256": "19ce4f15643d38ebb5409b850654a0850ed3819455b43fa1f3bb1cf3de0a7a36",
+  "notes": "Choix de l'âge dans tes-rôles (13-17 ans ou 18 ans et plus, une seule fois), /age pour le staff, et le « 18+ » est retiré de la pub et de la bannière."
 }
