@@ -81517,7 +81517,7 @@ var {
   escapeMarkdown,
   PermissionsBitField: PermissionsBitField2
 } = require_src();
-var VERSION = "1.27.0";
+var VERSION = "1.28.0";
 var DOSSIER = __dirname;
 var FICHIER_CONFIG = path.join(DOSSIER, "config.env");
 var FICHIER_DONNEES = path.join(DOSSIER, "donnees.json");
@@ -81642,6 +81642,7 @@ function base(guildId) {
   s.partenaires ??= {};
   s.pub ??= { texte: null, lien: null, cree: false };
   s.compteurs ??= null;
+  s.jeuxAilleurs ??= { bot: null, pris: {}, signature: null, acces: null, xpLu: null };
   s.jeu ??= { n: 0, dernier: null, record: 0 };
   s.infos ??= {};
   s.catTickets ??= {};
@@ -82378,6 +82379,8 @@ var CATEGORIES = {
   staff: ["🛡️", "STAFF"],
   logs: ["🗂️", "LOGS"]
 };
+var ANCIEN_SUJET_COMMANDES = "Tape tes commandes de bots ici : /rank, /stats, /leaderboard…";
+var SUJET_COMMANDES = "Tape tes commandes de bots ici : /niveau, /valorant rank, /valorant stats…";
 var SALONS = {
   bienvenue: { c: "accueil", e: "👋", n: "bienvenue", lecture: true, sujet: "Les nouveaux arrivent ici.", aide: "Message d'accueil automatique", memes: ["welcome", "arrivees", "accueil"] },
   reglement: { c: "accueil", e: "📜", n: "règlement", lecture: true, sujet: "À lire avant de participer.", aide: "Règles déjà écrites, modifiables", memes: ["regles", "rules", "reglementation", "lesregles"] },
@@ -82399,7 +82402,7 @@ var SALONS = {
   memes: { c: "communaute", e: "😂", n: "memes", sujet: "Memes et images drôles, dans le respect du règlement.", aide: "Garde le général lisible", memes: ["meme", "humour", "fun", "shitpost"] },
   suggestions: { c: "communaute", e: "💡", n: "suggestions", sujet: "Une idée pour améliorer le serveur ? Une idée par message.", aide: "Les idées des membres", memes: ["suggestion", "idees", "boiteaidees"] },
   niveaux: { c: "communaute", e: "🏅", n: "niveaux", lecture: true, sujet: "Les montées de niveau et les nouveaux grades.", aide: "Annonces des niveaux et des grades", memes: ["niveau", "levels", "level", "levelup"] },
-  bots: { c: "communaute", e: "🤖", n: "commandes", sujet: "Tape tes commandes de bots ici : /rank, /stats, /leaderboard…", aide: "Pour /rank, /stats…", memes: ["commande", "commandesbot", "commandesbots", "bot", "bots", "cmd", "botcommands"] },
+  bots: { c: "communaute", e: "🤖", n: "commandes", sujet: SUJET_COMMANDES, aide: "Pour /niveau, /valorant rank…", memes: ["commande", "commandesbot", "commandesbots", "bot", "bots", "cmd", "botcommands"] },
   compteur: { c: "detente", e: "🔢", n: "compteur", sujet: "Écris le nombre suivant. Jamais deux fois de suite la même personne !", aide: "Jeu : on compte tous ensemble", memes: ["compter", "counting", "jeuducompteur"] },
   selfies: { c: "detente", e: "🤳", n: "selfies", sujet: "Tes propres photos seulement. Rien de sexuel, pas de moquerie, et on ne repartage pas les photos des autres.", aide: "Photos des membres", memes: ["selfie"] },
   loveroom: { c: "detente", e: "💞", n: "love-room", sujet: "Rencontres et discussions, dans le respect. Un non est un non, et on demande avant d'écrire en privé.", aide: "Rencontres, dans le respect", memes: ["love", "rencontres", "rencontre"] },
@@ -82785,7 +82788,7 @@ ${lignes.join("\n")}`);
 **🎭 RÔLES**
 ${lignesRoles.join("\n")}` : ""}
 
-➕ sera créé · ✅ existe déjà, je n'y touche pas`).setFooter({ text: "Rien n'est supprimé. Question du jour, quiz et club manga : /animations installer. Les jeux restent gérés par Aoka Tracker." })],
+➕ sera créé · ✅ existe déjà, je n'y touche pas`).setFooter({ text: "Rien n'est supprimé. Question du jour, quiz et club manga : /animations installer. Les salons de jeux (Valorant, LoL…) restent gérés par ton bot de jeux." })],
     components: [
       ...[["setup:salons", false, "Salons des membres : rien à créer"], ["setup:prives", true, "Manga, clubs, partenaires et staff : rien à créer"]].map(([id, prives, vide]) => {
         const options = optionsSalons(prives);
@@ -84230,6 +84233,12 @@ async function jouerCompteur(m) {
   if (!m.inGuild() || m.author.bot || m.webhookId || m.system) return false;
   const cfg = base(m.guild.id);
   if (!cfg.setup.salons.compteur || m.channelId !== cfg.setup.salons.compteur) return false;
+  if (jeuPris(m.guild.id, "compteur")) return true;
+  const gel = gels.get(m.guild.id);
+  if (gel) {
+    gel.messages.push(m);
+    return true;
+  }
   const j = cfg.jeu;
   const lu = m.content.trim().match(/^(\d{1,9})(?:\s|$)/);
   if (!lu || m.author.id === j.dernier) {
@@ -84638,14 +84647,14 @@ ${n ? "Je recrée seulement ce qui manque. Rien n'est supprimé ni modifié." : 
     { name: `Rôles à recréer (${roles.length})`, value: liste(roles, (r) => escapeMarkdown(r.nom)) },
     { name: `Salons à recréer (${salons.length})`, value: liste(salons, (c) => escapeMarkdown(c.nom)) }
   );
-  if (laisses.length) e.addFields({ name: "Laissés à Aoka Tracker", value: couper(`${liste(laisses, escapeMarkdown)}`, 900) + "\nSon `/setup` les recrée déjà réglés." });
+  if (laisses.length) e.addFields({ name: "Laissés à ton bot de jeux", value: couper(`${liste(laisses, escapeMarkdown)}`, 900) + "\nSon `/setup` les recrée déjà réglés." });
   if (aRemettre.length) e.addFields({ name: "À remettre toi-même", value: couper(`Réinvite ces bots avant de restaurer : ${aRemettre.map(escapeMarkdown).join(", ")}`, 1024) });
   if (autre && photo.bot) e.addFields({ name: "Données du bot", value: serveurVierge(guild) ? "XP, sanctions et réglages seront repris aussi." : "Ce serveur a déjà ses propres données : je les garde." });
   return {
     embeds: [e],
     components: [rangee(...[
       n ? bouton("backup:restaurer", `Recréer ${n} élément${s_(n)}`, ButtonStyle.Success, "♻️") : null,
-      laisses.length || tracker ? bouton("backup:tracker", tracker ? "Laisser les jeux au Tracker" : "Recréer aussi les jeux") : null,
+      laisses.length || tracker ? bouton("backup:tracker", tracker ? "Laisser les jeux à l'autre bot" : "Recréer aussi les jeux") : null,
       bouton("backup:annuler", "Fermer")
     ].filter(Boolean))]
   };
@@ -86195,6 +86204,204 @@ async function distribuerPionniers(guild) {
 __name(distribuerPionniers, "distribuerPionniers");
 // ─── Horloge et réglages ───
 var animationsEnCours = /* @__PURE__ */ new Set();
+// ─── Les jeux passent dans l'autre bot (question du jour, quiz, compteur) ───
+// On envoie réglages et scores, et on n'arrête un jeu ici que quand l'autre bot a confirmé l'avoir pris.
+var JEUX_TRANSFERT = ["question", "quiz", "compteur"];
+var jeuPris = /* @__PURE__ */ __name((guildId, jeu) => Boolean(base(guildId).jeuxAilleurs.pris[jeu]), "jeuPris");
+// Pendant l'envoi : rien ne bouge ici. Les nombres du compteur écrits à ce moment sont gardés de côté.
+var gels = /* @__PURE__ */ new Map();
+var essaisTransfert = /* @__PURE__ */ new Map();
+var ATTENTE_TRANSFERT = 2e4;
+function refuserPris(guildId, jeu) {
+  if (jeuPris(guildId, jeu)) throw new Refus(`C'est maintenant <@${base(guildId).jeuxAilleurs.bot}> qui s'en occupe : regarde ses commandes.`);
+  if (gels.has(guildId) && JEUX_TRANSFERT.includes(jeu)) throw new Refus("Je suis en train de passer les jeux à l'autre bot. Réessaie dans une minute.");
+}
+__name(refuserPris, "refuserPris");
+function botDeJeux(guild) {
+  const { jeuxAilleurs, listeBlanche } = base(guild.id);
+  const possibles = [...guild.members.cache.values()].filter((m) => {
+    const nom = reduire(m.user.username);
+    return m.user.bot && m.id !== client.user.id && nom.includes("aoka") && /game|tracker/.test(nom);
+  });
+  return possibles.find((m) => m.id === jeuxAilleurs.bot) ?? possibles.find((m) => listeBlanche.includes(m.id)) ?? possibles[0] ?? null;
+}
+__name(botDeJeux, "botDeJeux");
+function definitionsPour(guild) {
+  const [question, quiz] = ["question", "quiz"].map((k) => jeuPris(guild.id, k));
+  if (!question && !quiz) return definitions;
+  const garder = /* @__PURE__ */ __name((v) => !(v === "question" && question || v === "quiz" && quiz), "garder");
+  return definitions.filter((d) => d.name !== "quiz" || !quiz).map((d) => d.name !== "animations" ? d : {
+    ...d,
+    options: d.options.filter((s) => s.name !== "question" || !question).map((s) => ({ ...s, options: (s.options ?? []).map((x) => x.name === "quoi" ? { ...x, choices: x.choices.filter((c) => garder(c.value)) } : x) }))
+  });
+}
+__name(definitionsPour, "definitionsPour");
+function photoJeux(guild) {
+  const cfg = base(guild.id);
+  const a = anim(guild.id);
+  const salons = Object.fromEntries(JEUX_TRANSFERT.map((k) => [k, guild.channels.cache.has(cfg.setup.salons[k]) ? cfg.setup.salons[k] : null]));
+  const role = guild.roles.cache.has(cfg.setup.roles.notifquotidien) ? cfg.setup.roles.notifquotidien : null;
+  const { actif, heure, dernier, faites, file } = a.question;
+  return {
+    v: 1,
+    salons,
+    role,
+    niveaux: Boolean(cfg.niveaux.actif),
+    question: { actif: Boolean(a.installe && actif), heure, dernier, faites, file },
+    quiz: { actif: Boolean(a.installe && a.quiz.actif), heure: a.quiz.heure, dernier: a.quiz.dernier, faites: a.quiz.faites, jour: a.quiz.jour },
+    compteur: { n: cfg.jeu.n, dernier: cfg.jeu.dernier, record: cfg.jeu.record ?? cfg.jeu.n }
+  };
+}
+__name(photoJeux, "photoJeux");
+async function ouvrirSalon(salon, bot, droits) {
+  const moi = salon.permissionsFor(salon.guild.members.me);
+  const manque = droits.filter((d) => moi.has(P[d]) && !salon.permissionsFor(bot).has(P[d]));
+  if (manque.length) await salon.permissionOverwrites.edit(bot.id, Object.fromEntries(manque.map((d) => [d, true])), { reason: "Jeux du serveur", type: 1 });
+  return manque;
+}
+__name(ouvrirSalon, "ouvrirSalon");
+async function fermerAcces(guild) {
+  const t = base(guild.id).jeuxAilleurs;
+  const { acces } = t;
+  if (!acces) return;
+  t.acces = null;
+  sauver();
+  const salon = guild.channels.cache.get(acces.salon);
+  if (!salon) return;
+  if (acces.neuf) await salon.permissionOverwrites.delete(acces.bot, "Transfert des jeux terminé");
+  else await salon.permissionOverwrites.edit(acces.bot, Object.fromEntries(acces.droits.map((d) => [d, null])), { reason: "Transfert des jeux terminé", type: 1 });
+}
+__name(fermerAcces, "fermerAcces");
+async function envoyerJeux(guild) {
+  const cfg = base(guild.id);
+  const t = cfg.jeuxAilleurs;
+  if (gels.has(guild.id) || Date.now() < (essaisTransfert.get(guild.id)?.prochain ?? 0)) return;
+  const bot = botDeJeux(guild);
+  if (!bot) return;
+  const etat = photoJeux(guild);
+  const signature = JSON.stringify([bot.id, etat.salons, etat.role, etat.niveaux]);
+  const reste = JEUX_TRANSFERT.filter((k) => etat.salons[k] && !t.pris[k]);
+  if (!reste.length && (t.signature === signature || !Object.keys(t.pris).length)) return;
+  const partie = parties.get(guild.id);
+  if (partie && !partie.fin || animationsEnCours.has(guild.id) || setupsEnCours.has(guild.id)) return;
+  const prive = await salonTexte(guild, cfg.logs.serveur) ?? await salonTexte(guild, cfg.salonLogs);
+  if (!prive) return;
+  const n = (essaisTransfert.get(guild.id)?.n ?? 0) + 1;
+  essaisTransfert.set(guild.id, { n, prochain: Date.now() + (n <= 6 ? 10 : 60) * 6e4 });
+  const gel = { bot: bot.id, salon: prive.id, messages: [], reponses: [], envoi: null, fini: null };
+  gels.set(guild.id, gel);
+  let message = null;
+  let pris = [];
+  try {
+    for (const k of JEUX_TRANSFERT) {
+      const salon = guild.channels.cache.get(etat.salons[k]);
+      if (salon) await ouvrirSalon(salon, bot, ["ViewChannel", "SendMessages", "EmbedLinks", "ReadMessageHistory", "AddReactions", "ManageMessages", "MentionEveryone"]).catch((e) => console.error(`Accès du bot de jeux à #${salon.name} :`, e.message));
+    }
+    if (!t.acces) {
+      const neuf = !prive.permissionOverwrites.cache.has(bot.id);
+      const droits = await ouvrirSalon(prive, bot, ["ViewChannel", "SendMessages", "ReadMessageHistory"]);
+      if (droits.length) t.acces = { salon: prive.id, bot: bot.id, neuf, droits };
+      sauver();
+    }
+    // Un message arrivé pendant ce temps a pu changer le compteur : la photo est refaite juste avant l'envoi.
+    const fichier = new AttachmentBuilder(Buffer.from(JSON.stringify(photoJeux(guild))), { name: "aoka-jeux.json" });
+    const reponse = new Promise((ok) => {
+      gel.fini = ok;
+      setTimeout(ok, ATTENTE_TRANSFERT, null);
+    });
+    message = await prive.send({ content: `<@${bot.id}> Transfert des jeux. Ce message s'efface tout seul, n'y touchez pas.`, files: [fichier], allowedMentions: { users: [bot.id] } });
+    gel.envoi = message.id;
+    lireReponses(gel);
+    const m = await reponse;
+    if (m) {
+      pris = JEUX_TRANSFERT.filter((k) => m.content.split(/\s+/).slice(2).includes(k));
+      await prendreJeux(guild, bot, pris, signature, m.id);
+      await m.delete().catch(() => {
+      });
+    }
+  } finally {
+    await message?.delete().catch(() => {
+    });
+    gels.delete(guild.id);
+    // Le compteur reste ici : on compte ce qui a été écrit pendant l'attente.
+    if (!jeuPris(guild.id, "compteur")) for (const m of gel.messages) await jouerCompteur(m).catch((e) => console.error("Compteur :", e.message));
+  }
+  if (pris.length && !JEUX_TRANSFERT.some((k) => etat.salons[k] && !t.pris[k])) await fermerAcces(guild).catch((e) => console.error("Accès du bot de jeux :", e.message));
+}
+__name(envoyerJeux, "envoyerJeux");
+function lireReponses(gel) {
+  const m = gel.envoi && gel.reponses.find((x) => x.reference?.messageId === gel.envoi);
+  if (m) gel.fini?.(m);
+}
+__name(lireReponses, "lireReponses");
+async function prendreJeux(guild, bot, jeux, signature, repere) {
+  const t = base(guild.id).jeuxAilleurs;
+  const nouveaux = jeux.filter((k) => !t.pris[k]);
+  t.bot = bot.id;
+  for (const k of jeux) t.pris[k] = true;
+  if (jeux.length) t.signature = signature;
+  // Seuls les messages d'XP envoyés après le transfert comptent.
+  if (nouveaux.includes("quiz")) t.xpLu = repere;
+  sauver();
+  if (!nouveaux.length) return;
+  console.log(`🎮 ${guild.name} : ${nouveaux.join(", ")} passe${nouveaux.length > 1 ? "nt" : ""} à ${bot.user.username}`);
+  await guild.commands.set(definitionsPour(guild)).catch((e) => console.error("Commandes :", e.message));
+  const noms = { question: "la question du jour", quiz: "le quiz", compteur: "le compteur" };
+  await envoyerLog(guild, embed(COULEUR.aoka, "🎮 Jeux transférés", `<@${bot.id}> s'occupe maintenant de : ${nouveaux.map((k) => noms[k]).join(", ")}. Scores et réglages compris.`), "serveur");
+}
+__name(prendreJeux, "prendreJeux");
+// L'XP gagnée au quiz de l'autre bot : une ligne « <@id> … +75 XP » par gagnant.
+var lecturesXp = /* @__PURE__ */ new Map();
+var XP_AILLEURS_MAX = 500;
+async function crediterXp(m) {
+  const t = base(m.guild.id).jeuxAilleurs;
+  if (m.author.id !== t.bot || t.xpLu && BigInt(m.id) <= BigInt(t.xpLu)) return;
+  const pied = m.embeds.find((e) => e.footer?.text?.trim().endsWith("XP Aoka"));
+  if (!pied) return;
+  // Noté avant de donner : un arrêt au milieu ne doit pas donner deux fois la même XP.
+  t.xpLu = m.id;
+  sauver();
+  const vus = /* @__PURE__ */ new Set();
+  for (const ligne of (pied.description ?? "").split("\n")) {
+    const [, id, xp] = ligne.match(/<@!?(\d+)>.*?\+(\d+) XP/) ?? [];
+    if (!id || vus.has(id)) continue;
+    vus.add(id);
+    await donnerXp(m.guild, id, Math.min(Number(xp), XP_AILLEURS_MAX), m.channel).catch((e) => console.error("Quiz, XP :", e.message));
+  }
+}
+__name(crediterXp, "crediterXp");
+function lireXpQuiz(guild, message) {
+  const suite = (lecturesXp.get(guild.id) ?? Promise.resolve(false)).then(async (rattrape) => {
+    if (!jeuPris(guild.id, "quiz")) return rattrape;
+    if (!rattrape) {
+      // Au démarrage : on relit ce qui a été envoyé pendant que le bot était éteint.
+      const salon = guild.channels.cache.get(base(guild.id).setup.salons.quiz);
+      if (!salon) return false;
+      const lus = await salon.messages.fetch({ limit: 50 });
+      for (const m of [...lus.values()].sort((x, y) => BigInt(x.id) < BigInt(y.id) ? -1 : 1)) await crediterXp(m);
+    }
+    if (message) await crediterXp(message);
+    return true;
+  }).catch((e) => {
+    console.error("XP du quiz :", e.message);
+    return false;
+  });
+  lecturesXp.set(guild.id, suite);
+  return suite;
+}
+__name(lireXpQuiz, "lireXpQuiz");
+function messageBotDeJeux(m) {
+  if (!m.guild || !m.author.bot) return;
+  const gel = gels.get(m.guild.id);
+  if (gel && m.author.id === gel.bot && m.channelId === gel.salon && /^aoka-jeux ok\b/.test(m.content)) {
+    gel.reponses.push(m);
+    return lireReponses(gel);
+  }
+  const cfg = base(m.guild.id);
+  if (m.author.id === cfg.jeuxAilleurs.bot && m.channelId === cfg.setup.salons.quiz) return lireXpQuiz(m.guild, m);
+}
+__name(messageBotDeJeux, "messageBotDeJeux");
+
 var essaisAnimation = /* @__PURE__ */ new Map();
 async function verifierAnimations(guild) {
   if (!base(guild.id).anim?.installe || animationsEnCours.has(guild.id)) return;
@@ -86214,7 +86421,7 @@ async function verifierAnimations(guild) {
   try {
     const p = paris();
     if (a.quiz.en && a.quiz.en.fin <= Date.now()) await tenter("quiz", () => finirQuiz(guild));
-    for (const [quoi, action] of [["question", poserQuestion], ["quiz", poserQuiz]]) if (a[quoi].actif && p.h >= a[quoi].heure && a[quoi].dernier !== p.date && !(quoi === "quiz" && a.quiz.en)) await tenter(quoi, () => action(guild));
+    for (const [quoi, action] of [["question", poserQuestion], ["quiz", poserQuiz]]) if (!gels.has(guild.id) && !jeuPris(guild.id, quoi) && a[quoi].actif && p.h >= a[quoi].heure && a[quoi].dernier !== p.date && !(quoi === "quiz" && a.quiz.en)) await tenter(quoi, () => action(guild));
     for (const quoi of ["soiree", "club"]) {
       const c = a[quoi];
       const t = Date.now();
@@ -86247,16 +86454,18 @@ ${texte}` };
   }, "suite");
   const role = guild.roles.cache.get(base(guild.id).setup.roles.pionnier);
   const n = Object.keys(a.sorties.suivis).length;
-  return embed(COULEUR.aoka, "🎪 Les animations").addFields(
-    ligne("question", `Tous les jours à **${a.question.heure} h**${a.question.file.length ? ` · ${a.question.file.length} question${s_(a.question.file.length)} à toi en attente` : ""}`),
-    ligne("quiz", `Tous les jours à **${a.quiz.heure} h**, et \`/quiz\` pour jouer en direct`),
+  const ailleurs = ["question", "quiz"].filter((k) => jeuPris(guild.id, k));
+  return embed(COULEUR.aoka, "🎪 Les animations").addFields(...[
+    !jeuPris(guild.id, "question") && ligne("question", `Tous les jours à **${a.question.heure} h**${a.question.file.length ? ` · ${a.question.file.length} question${s_(a.question.file.length)} à toi en attente` : ""}`),
+    !jeuPris(guild.id, "quiz") && ligne("quiz", `Tous les jours à **${a.quiz.heure} h**, et \`/quiz\` pour jouer en direct`),
     ligne("soiree", `Le **${JOURS_SEMAINE[a.soiree.jour]}** à **${a.soiree.heure} h**
 ${suite("soiree")}`),
     ligne("club", `Le **dernier dimanche** du mois à **${a.club.heure} h**
 ${suite("club")}`),
     ligne("sorties", `**${n}** anime${s_(n)} suivi${s_(n)} avec \`/anime suivre\``),
-    { name: "🌟 Pionniers", value: role ? `<@&${role.id}> · **${a.pionnier.ids.length}** sur **${a.pionnier.max}** places` : "⚠️ Pas de rôle : `/animations installer`" }
-  ).setFooter({ text: "Heures de Paris" });
+    { name: "🌟 Pionniers", value: role ? `<@&${role.id}> · **${a.pionnier.ids.length}** sur **${a.pionnier.max}** places` : "⚠️ Pas de rôle : `/animations installer`" },
+    ailleurs.length && { name: `🎮 ${ailleurs.map((k) => RDV[k].n).join(" et ")}`, value: `C'est maintenant <@${base(guild.id).jeuxAilleurs.bot}> qui s'en occupe.` }
+  ].filter(Boolean)).setFooter({ text: "Heures de Paris" });
 }
 __name(embedAnimations, "embedAnimations");
 var SALONS_ANIM = ["evenements", ...Object.keys(SALONS).filter((k) => SALONS[k].anim)];
@@ -86302,6 +86511,7 @@ var ACTIONS_ANIM = {
   voir: /* @__PURE__ */ __name((i) => i.editReply({ embeds: [embedAnimations(i.guild)] }), "voir"),
   async regler(i) {
     const quoi = i.options.getString("quoi");
+    refuserPris(i.guild.id, quoi);
     const c = anim(i.guild.id)[quoi];
     const [actif, heure, jour] = [i.options.getBoolean("actif"), i.options.getInteger("heure"), i.options.getInteger("jour")];
     if (actif === null && heure === null && jour === null) throw new Refus("Choisis ce que tu veux changer : `actif`, `heure` ou `jour`.");
@@ -86327,6 +86537,7 @@ var ACTIONS_ANIM = {
     const quoi = i.options.getString("quoi");
     const { guild } = i;
     let salon;
+    refuserPris(guild.id, quoi);
     if (animationsEnCours.has(guild.id)) throw new Refus("Une animation est en train de partir. Réessaie dans quelques secondes.");
     animationsEnCours.add(guild.id);
     try {
@@ -86348,6 +86559,7 @@ var ACTIONS_ANIM = {
     await i.editReply({ embeds: [embed(COULEUR.succes, null, `${RDV[quoi].e} C'est lancé dans <#${salon.id}>.`)] });
   },
   async question(i) {
+    refuserPris(i.guild.id, "question");
     const { question } = anim(i.guild.id);
     if (question.file.length >= 50) throw new Refus("Tu as déjà 50 questions en attente.");
     question.file.push(i.options.getString("texte").trim());
@@ -86382,6 +86594,7 @@ var COMMANDES_ANIM = {
     description: "Lancer une partie de quiz anime et gaming, en direct",
     tous: true,
     async action(i) {
+      refuserPris(i.guild.id, "quiz");
       const salon = salonRdv(i.guild, "quiz");
       if (!salon) throw new Refus("Le quiz n'est pas installé sur ce serveur.");
       const p = parties.get(i.guild.id);
@@ -86404,7 +86617,7 @@ var COMMANDES_ANIM = {
     }
   },
   animations: {
-    description: "Question du jour, quiz, soirée anime, club manga, Pionniers",
+    description: "Régler les animations : soirée anime, club manga, alertes, Pionniers…",
     admin: true,
     options: [
       sous("installer", "Créer les salons et les rôles, et tout lancer"),
@@ -86631,12 +86844,12 @@ var commandes = {
     tous: true,
     async action(i) {
       const { niveaux, listeBlanche } = base(i.guild.id);
-      const liste = Object.keys(commandes).filter((n) => commandes[n].tous && (niveaux.actif || !["niveau", "top"].includes(n)));
+      const liste = Object.keys(commandes).filter((n) => commandes[n].tous && !(n === "quiz" && jeuPris(i.guild.id, "quiz")) && (niveaux.actif || !["niveau", "top"].includes(n)));
       const e = embed(COULEUR.aoka, "✨ Tes commandes", `${listerCommandes(i.guild, liste)}
 
 🎫 Pour parler au staff, ouvre un ticket avec les boutons.`);
       const bots = listeBlanche.filter((id) => i.guild.members.cache.has(id));
-      if (bots.length) e.addFields({ name: "🎮 Jeux", value: `Pour les stats, les rangs et trouver des mates, fais \`/commande\` avec ${bots.map((id) => `<@${id}>`).join(" ")}.` });
+      if (bots.length) e.addFields({ name: "🎮 Jeux", value: `Pour les stats, les rangs${jeuPris(i.guild.id, "quiz") ? ", le quiz" : ""} et trouver des mates, fais \`/commande\` avec ${bots.map((id) => `<@${id}>`).join(" ")}.` });
       if (estStaff(i.member)) e.setFooter({ text: "Staff : fais /aide-staff pour les autres commandes" });
       await i.editReply({ embeds: [e] });
     }
@@ -87076,7 +87289,7 @@ ${nombre(p2.membres)} membres · depuis ${ts(p2.depuis, "D")}${p2.mort ? " · **
     }
   },
   "liste-blanche": {
-    description: "Les bots de confiance, comme Aoka Tracker",
+    description: "Les bots de confiance, comme ton bot de jeux",
     admin: true,
     options: [
       sous("ajouter", "Faire confiance à un bot", [o(Opt.User, "bot", "Le bot", true)]),
@@ -87530,6 +87743,7 @@ client.on(Events2.InteractionCreate, async (i) => {
 });
 var messageIgnore = /* @__PURE__ */ __name((m) => !m.guild || m.author?.bot || m.webhookId || m.system, "messageIgnore");
 sur(Events2.MessageCreate, async (m) => {
+  if (m.author.bot) return messageBotDeJeux(m);
   if (!await jouerCompteur(m)) await xpMessage(m);
 });
 sur(Events2.MessageDelete, async (m) => {
@@ -87712,7 +87926,7 @@ sur(Events2.ChannelDelete, async (salon) => {
 });
 async function preparerServeur(guild) {
   base(guild.id);
-  await guild.commands.set(definitions);
+  await guild.commands.set(definitionsPour(guild));
   await guild.members.fetch().catch((e) => console.error("Liste des membres :", e.message));
   await verifierSoutiens(guild);
   for (const id of idsProfil(base(guild.id))) {
@@ -87737,7 +87951,10 @@ async function preparerServeur(guild) {
   await actualiserPanneauAnime(guild).catch((e) => console.error("Liste des animes :", e.message));
   await majPanneauTickets(guild).catch((e) => console.error("Panneau de tickets :", e.message));
   base(guild.id).jeu.recaler = true;
-  console.log(`✅ ${guild.name} : ${definitions.length} commandes enregistrées`);
+  const salonBots = guild.channels.cache.get(base(guild.id).setup.salons.bots);
+  if (salonBots?.topic === ANCIEN_SUJET_COMMANDES) await salonBots.setTopic(SUJET_COMMANDES, "Commandes à jour").catch((e) => console.error("Sujet du salon commandes :", e.message));
+  await lireXpQuiz(guild);
+  console.log(`✅ ${guild.name} : ${definitionsPour(guild).length} commandes enregistrées`);
   if (!base(guild.id).roleStaff) console.log(`   ➜ Sur ${guild.name}, lance /installation pour commencer`);
   const manquantes = Object.entries(PERMISSIONS).filter(([p]) => !guild.members.me.permissions.has(P[p])).map(([, nom]) => nom);
   if (base(guild.id).soutien.actif && !statutsLisibles) console.log("   ⚠️ Rôle Soutien : active « Presence Intent » sur discord.com/developers, onglet Bot, puis redémarre");
@@ -87762,6 +87979,8 @@ client.once(Events2.ClientReady, async () => {
       await finirBansTemp(guild).catch((e) => console.error("Bans temporaires :", e.message));
       await verifierGiveaways(guild).catch((e) => console.error("Giveaways :", e.message));
       await verifierAnimations(guild).catch((e) => console.error("Animations :", e.message));
+      // Sans attendre : la réponse de l'autre bot peut prendre 20 secondes.
+      envoyerJeux(guild).catch((e) => console.error("Transfert des jeux :", e.message));
     }
     for (const guild of client.guilds.cache.values()) {
       const { backup } = base(guild.id);

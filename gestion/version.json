@@ -1,5 +1,5 @@
 {
-  "version": "1.27.0",
-  "sha256": "f1a87167d9114addc9619051a722dff137c57ef545e95e61a0cb44936ddd9358",
-  "notes": "Salon notre-pub : la pub du serveur prête à copier, avec la bannière et un lien permanent."
+  "version": "1.28.0",
+  "sha256": "0224624524a3ea6a6ae6bb8a981ef649cefba9370f50a2114842784b68ca00cf",
+  "notes": "La question du jour, le quiz et le compteur passent dans ton bot de jeux, avec les scores et les réglages. L'XP du quiz compte toujours ici."
 }
